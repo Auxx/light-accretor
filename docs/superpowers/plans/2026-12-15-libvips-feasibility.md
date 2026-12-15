@@ -61,7 +61,7 @@ the same program.
 
 ## Global constraints
 
-- libvips for Windows: the official `vips-dev-w64-all-8.19.0` build, unpacked
+- libvips for Windows: the official `vips-dev-x64-all-8.19.0` build, unpacked
   into `third_party/libvips/windows-x86_64/`. The folder is git-ignored. A
   script, `scripts/fetch-libvips.ps1`, downloads it by a pinned URL and
   SHA-256, so that anyone can reproduce the set-up.
@@ -132,24 +132,24 @@ Tasks 1 and 3 don't need the samples, so they can start right away.
 
 ## Task 1: libvips on Windows, spike scaffold
 
-- [ ] `scripts/fetch-libvips.ps1`: download `vips-dev-w64-all-8.19.0.zip`
+- [x] `scripts/fetch-libvips.ps1`: download `vips-dev-x64-all-8.19.0.zip`
   from the libvips GitHub releases, check its SHA-256, unpack into
   `third_party/libvips/windows-x86_64/`. Add the folder to `.gitignore`.
-- [ ] Check whether the zip ships an MSVC import library (`lib/libvips.lib`).
+- [x] Check whether the zip ships an MSVC import library (`lib/libvips.lib`).
   If it doesn't, generate one from the DLL's exports (`dumpbin /exports` →
   `.def` → `lib /def`), as Kinoteka did for `mpv.lib`. Record which way
-  worked.
-- [ ] `spikes/libvips-check`: Cargo package with `rs-vips = "=0.8.0"`,
+  worked. (It ships one; nothing to generate.)
+- [x] `spikes/libvips-check`: Cargo package with `rs-vips = "=0.8.0"`,
   `clap`, `anyhow`. Its `build.rs` adds
   `third_party/libvips/windows-x86_64/lib` to the link search path. A
   `scripts/spike.ps1` puts `bin/` on `PATH` and runs the program.
-- [ ] Subcommand `probe`: print the libvips version, `VIPS_CONFIG`, and
+- [x] Subcommand `probe`: print the libvips version, `VIPS_CONFIG`, and
   whether each loader and saver we need is present: `pngload`/`pngsave`
   (and whether it's libspng or libpng), `jpegload`/`jpegsave`,
   `uhdrload`/`uhdrsave`, `jxlload`/`jxlsave`, `heifload`/`heifsave` with
   which AV1 encoders (`aom`, `rav1e`, `svt`) and decoders, and
   `webpload`/`webpsave`.
-- [ ] Confirm that loading an HEVC HEIF fails cleanly (an error, not a crash).
+- [x] Confirm that loading an HEVC HEIF fails cleanly (an error, not a crash).
 
 **Checkpoint 1:** the spike builds and runs on Windows; `probe` output is in
 the report. Answers: does rs-vips 0.8.0 build and link against the official
