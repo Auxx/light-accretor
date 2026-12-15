@@ -79,7 +79,7 @@ LV-n and RV-n are the problems in
     cut the peak by 0.3–0.5 GB at the same speed) or uses another
     allocator; it's measured again in the core.
 
-  _(My call, from Tasks 9 and 10.)_
+  (Owner decision, 2026-12-15.)
 
 ## D-2: HDR handling
 
@@ -123,8 +123,8 @@ LV-n and RV-n are the problems in
     lets the photographer move it. (Owner decision, 2026-12-15.)
   - **The source's peak**, in order: MaxCLL (`clli-*`), the JPEG XL
     intensity target, a gain map's `hdr-capacity-max`, or the 99.9th
-    percentile of max(R,G,B), measured on the full-size image. _(My call
-    for the order.)_
+    percentile of max(R,G,B), measured on the full-size image. (Owner
+    decision, 2026-12-15.)
   - Colours outside the target's gamut are clipped. Gamut mapping is a
     later question.
 - **D-2.6** **Creating a gain map JPEG:** the core makes the base image
@@ -145,7 +145,7 @@ LV-n and RV-n are the problems in
   **file's full boost** (its `hdr-capacity-max`) by default: that's the
   rendition its author made. The core applies gain maps itself (ISO
   21496-1 weight), so a headroom setting and the preview's display headroom
-  use the same code. _(My call.)_
+  use the same code. (Owner decision, 2026-12-15.)
 - **D-2.8** **Encoding HDR results:**
   - PNG 16 bit with `cICP`.
   - AVIF 10 or 12 bit with `nclx`.
@@ -194,7 +194,7 @@ LV-n and RV-n are the problems in
   background colour** that the output sets. `jpegsave` silently flattens
   onto black (LV-15). An SDR JPEG output is always encoded to 8-bit sRGB (or
   its ICC target) first, so that `jpegsave` doesn't turn it into a gain map
-  JPEG (LV-20). _(My call for the background being an output setting.)_
+  JPEG (LV-20). (Owner decision, 2026-12-15.)
 
 ## Consequences for the architecture
 

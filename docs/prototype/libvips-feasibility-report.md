@@ -91,7 +91,7 @@ Evidence: Task 5.
 - The spike's own gain application with the ISO 21496-1 weight works for
   any headroom; the preview needs it too.
 
-Proposed: full boost by default (D-2.7). A headroom setting is for the
+Full boost by default (owner decision, D-2.7). A headroom setting is for the
 requirements.
 
 ### Resizing HDR in linear light?

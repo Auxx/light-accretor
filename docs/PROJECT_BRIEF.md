@@ -218,12 +218,13 @@ Settled by the libvips feasibility check (2026-12-15):
 - **Bundling libvips:** the application bundles libvips and its codec
   libraries on Linux too, built from pinned sources (owner decision,
   D-1.2).
+- **Gain map JPEG → PQ/HLG:** the file's full boost by default (owner
+  decision, D-2.7).
 
 Still open:
 
-- Gain map JPEG → PQ/HLG: the file's full boost is proposed as the default
-  (D-2.7, _my call_); whether outputs get a headroom setting is for the
-  requirements.
+- Whether gain map JPEG → PQ/HLG outputs get a headroom setting (for the
+  requirements).
 - Which resampling kernels to offer (mitchell is the HDR default, D-2.4).
 - HDR JPEG XL with custom primaries: libvips can't write a structured
   custom colour encoding (LV-5), so the core needs its own way, or leaves
