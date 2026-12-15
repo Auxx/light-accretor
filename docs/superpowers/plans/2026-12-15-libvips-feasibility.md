@@ -36,6 +36,9 @@ the same program.
 - `samples/README.md`: the sample manifest (see Task 0).
 - `spikes/libvips-check/`: kept in the repository as a reference until the
   core replaces it.
+- `docs/prototype/libvips-issues.md`: libvips (and rs-vips) problems found
+  on the way, with repro commands, to analyse and report upstream after the
+  plan.
 
 ## What we already know (from the rs-vips 0.8.0 source, 2026-12-15)
 
@@ -61,7 +64,7 @@ the same program.
 
 ## Global constraints
 
-- libvips for Windows: the official `vips-dev-w64-all-8.19.0` build, unpacked
+- libvips for Windows: the official `vips-dev-x64-all-8.19.0` build, unpacked
   into `third_party/libvips/windows-x86_64/`. The folder is git-ignored. A
   script, `scripts/fetch-libvips.ps1`, downloads it by a pinned URL and
   SHA-256, so that anyone can reproduce the set-up.
@@ -132,24 +135,24 @@ Tasks 1 and 3 don't need the samples, so they can start right away.
 
 ## Task 1: libvips on Windows, spike scaffold
 
-- [ ] `scripts/fetch-libvips.ps1`: download `vips-dev-w64-all-8.19.0.zip`
+- [x] `scripts/fetch-libvips.ps1`: download `vips-dev-x64-all-8.19.0.zip`
   from the libvips GitHub releases, check its SHA-256, unpack into
   `third_party/libvips/windows-x86_64/`. Add the folder to `.gitignore`.
-- [ ] Check whether the zip ships an MSVC import library (`lib/libvips.lib`).
+- [x] Check whether the zip ships an MSVC import library (`lib/libvips.lib`).
   If it doesn't, generate one from the DLL's exports (`dumpbin /exports` →
   `.def` → `lib /def`), as Kinoteka did for `mpv.lib`. Record which way
-  worked.
-- [ ] `spikes/libvips-check`: Cargo package with `rs-vips = "=0.8.0"`,
+  worked. (It ships one; nothing to generate.)
+- [x] `spikes/libvips-check`: Cargo package with `rs-vips = "=0.8.0"`,
   `clap`, `anyhow`. Its `build.rs` adds
   `third_party/libvips/windows-x86_64/lib` to the link search path. A
   `scripts/spike.ps1` puts `bin/` on `PATH` and runs the program.
-- [ ] Subcommand `probe`: print the libvips version, `VIPS_CONFIG`, and
+- [x] Subcommand `probe`: print the libvips version, `VIPS_CONFIG`, and
   whether each loader and saver we need is present: `pngload`/`pngsave`
   (and whether it's libspng or libpng), `jpegload`/`jpegsave`,
   `uhdrload`/`uhdrsave`, `jxlload`/`jxlsave`, `heifload`/`heifsave` with
   which AV1 encoders (`aom`, `rav1e`, `svt`) and decoders, and
   `webpload`/`webpsave`.
-- [ ] Confirm that loading an HEVC HEIF fails cleanly (an error, not a crash).
+- [x] Confirm that loading an HEVC HEIF fails cleanly (an error, not a crash).
 
 **Checkpoint 1:** the spike builds and runs on Windows; `probe` output is in
 the report. Answers: does rs-vips 0.8.0 build and link against the official
@@ -159,13 +162,13 @@ Windows build of 8.19.0, and which codecs does that build have?
 
 ## Task 2: Inspect the samples
 
-- [ ] Subcommand `inspect <file|folder>`: for each file print the loader
+- [x] Subcommand `inspect <file|folder>`: for each file print the loader
   used, size, bands, band format (`uchar`/`ushort`/`float`),
   interpretation, every metadata field libvips sets (CICP fields, ICC
   profile description, gain map and its metadata, EXIF, XMP, IPTC,
   orientation, `xres`/`yres`), and whether `get_gainmap()` returns an image.
-- [ ] Run it on every sample from Task 0 and put the table in the report.
-- [ ] Note, for each HDR sample, how libvips identifies it as HDR: CICP,
+- [x] Run it on every sample from Task 0 and put the table in the report.
+- [x] Note, for each HDR sample, how libvips identifies it as HDR: CICP,
   an ICC profile, a gain map, or nothing (a sign of a non-compliant file).
 
 Can start without all samples and be re-run as they arrive.
@@ -177,14 +180,14 @@ Can start without all samples and be re-run as they arrive.
 The heart of the check: can every supported format carry every transfer
 function and set of primaries we need, losslessly enough?
 
-- [ ] Subcommand `make-refs`: generate synthetic scRGB float images with
+- [x] Subcommand `make-refs`: generate synthetic scRGB float images with
   known values:
   - a grey ramp from 0 to 10× SDR white (to see clipping and the transfer
     function's shape);
   - colour patches at the edges of Display P3 and BT.2020 (outside sRGB),
     at SDR white and at 4× SDR white;
   - a fine detail pattern (for the resize tests in Task 6).
-- [ ] Subcommand `roundtrip`: for each combination below, convert the
+- [x] Subcommand `roundtrip`: for each combination below, convert the
   reference with `scRGB2CICP` (or an ICC profile where CICP can't express
   it), save, load the file again, convert back to scRGB and report the
   largest error, in linear values and in ΔE ITP (ITU-R BT.2124), plus
@@ -203,66 +206,68 @@ function and set of primaries we need, losslessly enough?
 
   Lossless where the format allows it (so that errors come from tagging,
   not compression), then once at a typical lossy quality.
-- [ ] Check with an independent tool that the tags in the files are what a
+- [x] Check with an independent tool that the tags in the files are what a
   browser reads: `cICP` chunk in PNG, `nclx` in AVIF, the colour encoding
   in JPEG XL (`jxlinfo`), and ICC profiles (`exiftool`). Note which tools
   were used.
-- [ ] Subcommand `html`: write `out/index.html` that shows every result next
+  (exiftool 13.54 for PNG, AVIF, JPEG and WebP; `jxlinfo` from the owner's
+  libjxl 0.12.0 tools in `C:\soft\libjxl\bin` for JPEG XL.)
+- [x] Subcommand `html`: write `out/index.html` that shows every result next
   to the reference, for viewing in Chrome.
 
 **Checkpoint 2:** the owner opens `out/index.html` in Chrome on an HDR
 display (Windows), and checks that every HDR result looks like its reference
 and every SDR result looks normal. Answers: which format × transfer ×
-primaries combinations libvips gets right, and which need help from us.
+primaries combinations libvips gets right, and which need help from us. (Owner's check, 2026-12-15: looks right.)
 
 ---
 
 ## Task 4: Real samples through the round trip
 
-- [ ] Run the same round trip on the real samples (S3, S4, S6, S7, S11, S12,
+- [x] Run the same round trip on the real samples (S3, S4, S6, S7, S11, S12,
   S14): load, convert to scRGB, save to every supported format with the
   same transfer function and primaries, load again, compare.
-- [ ] Check that transparency survives (S14), and that orientation is
+- [x] Check that transparency survives (S14), and that orientation is
   handled (applied or kept, S10).
-- [ ] Add the results to `out/index.html`.
+- [x] Add the results to `out/index.html`.
 
 ---
 
 ## Task 5: Gain map JPEGs
 
-- [ ] **Read:** load S5, S8, S9 with `uhdrload`; get the HDR rendition with
+- [x] **Read:** load S5, S8, S9 with `uhdrload`; get the HDR rendition with
   `UHDR2scRGB`. At what headroom? Find which option sets it, and what the
   default is. Does the ISO 21496-1 file (S9) load as well as the Android
   one (S8)?
-- [ ] **Resize, keeping the gain map:** shrink a gain map JPEG with
+- [x] **Resize, keeping the gain map:** shrink a gain map JPEG with
   `thumbnail` and with `resize`, save with `uhdrsave`
   (`keep` including `Gainmap`), and check that the result still has a gain
   map of the right size, and the same look.
-- [ ] **Create from PQ/HLG:** save a PQ and an HLG reference (and S3, S4)
+- [x] **Create from PQ/HLG:** save a PQ and an HLG reference (and S3, S4)
   with `uhdrsave`. Find out how libultrahdr makes the SDR base image (its
   own tone mapping?), whether we can supply our own base image, and what
   `max_content_boost` and `gainmap_scale_factor` change.
-- [ ] **Gain map JPEG → PQ/HLG:** convert S5/S8 to AVIF and JPEG XL in PQ and
+- [x] **Gain map JPEG → PQ/HLG:** convert S5/S8 to AVIF and JPEG XL in PQ and
   HLG; note which headroom was used.
-- [ ] Add all results to `out/index.html`.
+- [x] Add all results to `out/index.html`.
 
 **Checkpoint 3:** the owner checks the gain map results in Chrome on an HDR
 display and on an SDR display (or with HDR off), since a gain map JPEG must
-look right on both.
+look right on both. (Owner's check, 2026-12-15: looks right.)
 
 ---
 
 ## Task 6: Resizing HDR images
 
-- [ ] Resize the HDR references in scRGB float with each libvips kernel
+- [x] Resize the HDR references in scRGB float with each libvips kernel
   (`nearest`, `linear`, `cubic`, `mitchell`, `lanczos2`, `lanczos3`,
   `mks2013`, `mks2021`). Check that values above 1.0 survive, that the
   detail pattern doesn't shift in brightness (the gamma-space resize bug),
   and note ringing around bright highlights per kernel.
-- [ ] Compare `thumbnail` (with `linear: true`) against `resize` on an image
+- [x] Compare `thumbnail` (with `linear: true`) against `resize` on an image
   already in scRGB: same result? Does `thumbnail` handle CICP-tagged and
   gain map input correctly, or does it assume sRGB?
-- [ ] Try each fit the vision names: fit inside a box, long edge,
+- [x] Try each fit the vision names: fit inside a box, long edge,
   percentage, fill an exact size and crop (`crop` with `centre` and
   `attention`). Confirm that `size: down` never enlarges.
 
@@ -270,19 +275,19 @@ look right on both.
 
 ## Task 7: Tone mapping (HDR → SDR)
 
-- [ ] Confirm that libvips has no HDR → SDR tone mapping, beyond clipping
+- [x] Confirm that libvips has no HDR → SDR tone mapping, beyond clipping
   in `scRGB2sRGB`.
-- [ ] Find what the gain map saver uses internally (libultrahdr's tone
+- [x] Find what the gain map saver uses internally (libultrahdr's tone
   mapper) and whether we can call it for SDR outputs too, so that the SDR
   results and the base images of gain map JPEGs match.
-- [ ] Prototype one tone mapping curve in Rust (the ITU-R BT.2390 EETF on
+- [x] Prototype one tone mapping curve in Rust (the ITU-R BT.2390 EETF on
   the maximum of R, G and B, as a starting point) applied with libvips
   arithmetic or over a memory buffer. Measure its speed on S13 and compare
   its look with libultrahdr's base image.
-- [ ] Note which inputs a tone mapping option will need (the source's peak
+- [x] Note which inputs a tone mapping option will need (the source's peak
   brightness: from metadata such as `cLLi`/MaxCLL, or measured from the
   pixels).
-- [ ] Add the results to `out/index.html`.
+- [x] Add the results to `out/index.html`.
 
 **Checkpoint 4:** the owner compares the tone-mapped SDR results with the
 HDR sources and libultrahdr's base images, and picks a direction.
@@ -291,54 +296,57 @@ HDR sources and libultrahdr's base images, and picks a direction.
 
 ## Task 8: Metadata and DPI
 
-- [ ] For each output format, save with `keep` set to each of: none, EXIF
+- [x] For each output format, save with `keep` set to each of: none, EXIF
   only, XMP only, ICC only, all. Check with `exiftool` what actually ends up
   in the file.
-- [ ] Set `xres`/`yres` (DPI) and check what each format writes: PNG
+- [x] Set `xres`/`yres` (DPI) and check what each format writes: PNG
   `pHYs`, JPEG JFIF/EXIF, WebP, AVIF and JPEG XL (EXIF only?).
-- [ ] Check that stripping EXIF also handles orientation (the image must be
+- [x] Check that stripping EXIF also handles orientation (the image must be
   rotated first, or it will show sideways).
-- [ ] Check that a GPS location can be removed while other EXIF is kept, or
+- [x] Check that a GPS location can be removed while other EXIF is kept, or
   record that libvips can't do it.
 
 ---
 
 ## Task 9: Speed and memory
 
-- [ ] On S13 (or a synthetic 24 MP HDR image): load once, produce three
+- [x] On S13 (or a synthetic 24 MP HDR image): load once, produce three
   outputs (thumbnail AVIF, full-size JPEG XL, gain map JPEG). Measure time
   and peak memory, and how both change with `Vips::concurrency_set`.
-- [ ] Note the numbers in the report as input for the non-functional
+- [x] Note the numbers in the report as input for the non-functional
   requirements.
 
 ---
 
 ## Task 10: Fedora 45 (WSL)
 
-- [ ] In the `FedoraLinux-45` WSL distribution: check `dnf info vips` and
+- [x] In the `FedoraLinux-45` WSL distribution: check `dnf info vips` and
   the codec subpackages (`vips-heif`, `vips-jxl`, …). Is it 8.19.0, and
   does it have libultrahdr? If not, build libvips 8.19.0 from source with
-  Meson into a local prefix, and record the dependencies.
-- [ ] Build the spike with `pkg-config`, run `probe`, `roundtrip` and the
+  Meson into a local prefix, and record the dependencies. (8.18.3; built
+  from source by `scripts/build-libvips-linux.sh`, which lists the
+  packages.)
+- [x] Build the spike with `pkg-config`, run `probe`, `roundtrip` and the
   gain map tasks, and compare the numbers with Windows. Any difference
   (codec versions, missing features) goes into the report.
 
 **Checkpoint 5:** both platforms give the same results, or the report
-says why not.
+says why not. (Owner's check, 2026-12-15: the page looks the same in Chrome
+on Linux as on Windows.)
 
 ---
 
 ## Task 11: Report, decisions, brief
 
-- [ ] Write `docs/prototype/libvips-feasibility-report.md`: one section per
+- [x] Write `docs/prototype/libvips-feasibility-report.md`: one section per
   question, with the answer, the evidence (tables from the program), and
   what the core has to do itself.
-- [ ] Add decisions to `docs/architecture/decisions.md` (create it from
+- [x] Add decisions to `docs/architecture/decisions.md` (create it from
   Kinoteka's layout): D-1.x for the image library (versions, where it comes
   from on each platform, what we use rs-vips for and what we wrote
   ourselves), D-2.x for HDR handling (working colour space, PQ and HLG
   reference levels, tone mapping direction, gain map creation).
-- [ ] Update `docs/PROJECT_BRIEF.md`: replace each settled **[verify]** with
+- [x] Update `docs/PROJECT_BRIEF.md`: replace each settled **[verify]** with
   the finding, and list what's still open.
 
 ---
