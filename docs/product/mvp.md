@@ -1,6 +1,6 @@
 # MVP
 
-> Status: **Draft** (2026-12-15)
+> Status: **Approved** by the owner 2026-12-15; implementation not started
 
 This document defines the **minimum viable product (MVP)**: the smallest
 release of Light Accretor that delivers the core promise of the
