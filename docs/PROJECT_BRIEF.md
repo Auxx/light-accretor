@@ -43,8 +43,12 @@ Only formats that web browsers support.
   - JPEG XL images, SDR or HDR, can also use any custom primaries.
 
   Light Accretor keeps the source's primaries unless an output asks for
-  others. **[verify: how each format and libvips signal each set of
-  primaries: CICP, an ICC profile, or both]**
+  others. **How they're signalled** (libvips feasibility check,
+  2026-12-15): HDR PNG, AVIF and JPEG XL use CICP; SDR JPEG and WebP use
+  only an ICC profile; Adobe RGB and custom primaries need an ICC profile
+  in every format (H.273 has no code for them). libvips reads and writes
+  CICP as `cicp-*` fields, but keeps the source's ICC profile through
+  conversions, so the core removes it and sets CICP itself (D-2.3, D-2.8).
 - **Not supported:** EXR, TIFF (browsers can't display them) and HEIF (HEVC
   patent licensing; libvips doesn't ship it, and Light Accretor will be open
   source). HEIF is reconsidered only if its legal status becomes clear.
@@ -69,21 +73,31 @@ Only formats that web browsers support.
 
 ### libvips (v8.19.0) and rs-vips (v0.8.0)
 
+Settled by the libvips feasibility check (2026-12-15): the answers are in
+[the report](prototype/libvips-feasibility-report.md), the decisions in
+[decisions.md](architecture/decisions.md) (D-1 to D-3), and the libvips
+problems in [libvips-issues.md](prototype/libvips-issues.md).
+
 - libvips does the decoding, resizing, colour conversion and encoding.
-  rs-vips is the Rust wrapper. **[verify: rs-vips 0.8.0 covers every
-  operation and option we need, and builds against libvips 8.19.0 on both
-  platforms]**
-- **[verify]** libvips reads and writes PQ and HLG correctly for each HDR
-  format: 16-bit (or float) pixels plus the CICP signalling (`cICP` in PNG,
-  `nclx` in AVIF, the colour encoding in JPEG XL), and not just an ICC
-  profile.
-- **[verify]** Gain map JPEG support (libvips has had Ultra HDR load and save
-  through libultrahdr since 8.18): can it read the HDR rendition, keep the
-  gain map through a resize, and create a gain map from a PQ or HLG source?
-- **[verify]** Resizing HDR images in linear light, without clipping values
-  above SDR white.
-- Converting HDR to an SDR-only target (WebP, or an SDR PNG or JPEG) needs
-  tone mapping. **[verify: what libvips offers, or whether we need our own]**
+  rs-vips is the Rust wrapper. **rs-vips 0.8.0 builds against libvips
+  8.19.0 on both platforms and covers what we need**; on Windows the core
+  also links glib and gobject itself (D-1.3).
+- **libvips reads and writes PQ and HLG correctly** in PNG (16 bit), AVIF
+  (10, 12 bit) and JPEG XL (16 bit), with CICP signalling, given a few
+  workarounds the core applies: JPEG XL never at 10 or 12 bit, float input
+  quantised to 16 bit first, CICP always set by the core (D-1.5, D-2.8).
+- **Gain map JPEGs:** libvips reads the HDR rendition correctly (at the
+  file's full boost only), and only `thumbnail` resizes the gain map with
+  the image. Its own way of creating one (libultrahdr's defaults) doesn't
+  fit, so **the core makes the base image and the gain map itself** and
+  libvips packages them (D-2.6, D-2.7).
+- **Resizing HDR in linear light works:** `resize` on the scRGB float image
+  keeps values above SDR white; mitchell is the HDR default kernel (D-2.4).
+- **libvips has no tone mapping.** The core tone-maps with its own knee
+  curve, knee at 0.75 × SDR white by default and adjustable per output
+  (D-2.5).
+- The core processes one image at a time with all threads: about 7 s and
+  1.2–1.6 GB per 36 MP HDR photo for three outputs (D-1.7).
 
 ### Linux (Wayland, KDE Plasma)
 
@@ -197,12 +211,27 @@ requirements.
 
 ## 7. Open questions
 
-- Tone mapping method (HDR → SDR, and for the base image of a gain map JPEG).
-- Gain map JPEG → PQ/HLG: which headroom to use for the HDR rendition.
-- Which resampling kernels to offer.
-- Packaging (Windows installer, Flatpak/AppImage) and bundling libvips with
-  its codec libraries (libjxl, libheif with AV1 only, libultrahdr,
-  libwebp, libspng/libpng).
+Settled by the libvips feasibility check (2026-12-15):
+
+- **Tone mapping method:** the core's own knee curve, knee at 0.75 by
+  default and adjustable per output (owner decision, D-2.5).
+- **Bundling libvips:** the application bundles libvips and its codec
+  libraries on Linux too, built from pinned sources (owner decision,
+  D-1.2).
+
+Still open:
+
+- Gain map JPEG → PQ/HLG: the file's full boost is proposed as the default
+  (D-2.7, _my call_); whether outputs get a headroom setting is for the
+  requirements.
+- Which resampling kernels to offer (mitchell is the HDR default, D-2.4).
+- HDR JPEG XL with custom primaries: libvips can't write a structured
+  custom colour encoding (LV-5), so the core needs its own way, or leaves
+  it out.
+- The gain map's resolution and filtering when the core makes one (D-2.6).
+- Packaging formats (Windows installer, Flatpak/AppImage), and the pinned
+  versions of the bundled codec libraries.
+- The libvips issues (LV-1 to LV-23): analyse and report upstream.
 
 ---
 

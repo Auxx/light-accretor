@@ -1,11 +1,163 @@
 # libvips Feasibility Report
 
-> Status: **In progress.** Tasks 1–10 done (2026-12-15); Checkpoint 4 decided;
-> Checkpoints 2, 3 (the owner's look in Chrome) and 5 are open. Plan:
+> Status: **Done** (2026-12-15). Checkpoints 4 and 5 are settled;
+> Checkpoints 2 and 3 (the owner's look at the round trips and gain map
+> JPEGs in Chrome on Windows) wait for the owner's confirmation. Plan:
 > [`2026-12-15-libvips-feasibility.md`](../superpowers/plans/2026-12-15-libvips-feasibility.md).
 
-This report answers the questions in the plan, one section per task, with
-the evidence from the spike (`spikes/libvips-check`).
+This report answers the questions in the plan. **Answers** below gives each
+answer in short, with what the core has to do itself; the sections after it,
+one per task, have the evidence from the spike (`spikes/libvips-check`).
+The decisions that follow from it are in
+[`decisions.md`](../architecture/decisions.md) (D-1 to D-3), and the libvips
+problems found on the way, with repro commands, in
+[`libvips-issues.md`](libvips-issues.md).
+
+## Answers
+
+### Does rs-vips 0.8.0 build against libvips 8.19.0, and cover what we need?
+
+**Yes, on both platforms** (Tasks 1, 10). Every loader, saver and colour
+operation Light Accretor needs is there and callable from Rust.
+
+The core has to:
+
+- link glib and gobject itself on Windows, because rs-vips links only
+  libvips (RV-1);
+- change metadata only on a fresh `copy()`, because rs-vips changes cached,
+  shared images in place (RV-2).
+
+### How does each format signal its colour primaries and transfer function?
+
+Evidence: Tasks 2–4.
+
+- **HDR PNG, AVIF and JPEG XL:** by CICP (`cICP`, `nclx`, the JPEG XL
+  colour encoding), which libvips reads into `cicp-*` fields and writes from
+  them.
+- **SDR JPEG and WebP:** only by an ICC profile.
+- **Adobe RGB and custom primaries:** only by an ICC profile in every
+  format (H.273 has no code for them). On loading a JPEG XL with custom
+  primaries, libvips reports CICP primaries 2 ("unspecified") and only the
+  ICC profile libjxl makes has them.
+- **DaVinci Resolve PNGs:** only by a `cicp` tag inside the ICC profile,
+  which libvips doesn't read: they load as SDR.
+
+The core has to:
+
+- read the ICC profile's `cicp` tag itself;
+- fall back to the ICC profile whenever a CICP value is 2;
+- when it re-encodes, remove the source's ICC profile and set all four CICP
+  fields itself, because libvips carries the source's colour metadata
+  through conversions (LV-13).
+
+### Does libvips read and write PQ and HLG correctly?
+
+**Yes, with workarounds** (Tasks 3, 4, 10):
+
+- PNG 16 bit, AVIF 10 and 12 bit and JPEG XL 16 bit carry PQ and HLG with
+  BT.2020 and Display P3 primaries to well under ΔE ITP 1 losslessly.
+- Every real HDR sample survives exactly.
+
+The core has to:
+
+- save JPEG XL at 16 bit, because 10 and 12 bit come out dark (LV-1);
+- quantise float JPEG XL input to 16 bit before `CICP2scRGB` (LV-2);
+- set CICP on the image rather than passing it as options (LV-3);
+- set a YCbCr matrix for lossy AVIF (LV-8);
+- `autorot` before saving, because JPEG XL orientation is broken (LV-14);
+- for HDR JPEG XL with custom primaries, do the matrix and the PQ curve
+  itself (LV-5).
+
+### Gain map JPEGs: read, resize, create?
+
+Evidence: Task 5.
+
+- **Reading:** correct (`uhdrload`, `UHDR2scRGB`), but only at the file's
+  full boost.
+- **Resizing:** only `thumbnail` / `thumbnail_image` resize and crop the
+  gain map with the image (LV-18).
+- **Creating:** libvips' own path (`uhdrsave` from an HDR image) gives
+  libultrahdr's dark base image, a gain map fixed at 49× and BT.709 only
+  (LV-16).
+
+**The core makes the SDR base image and a 3-band gain map itself and hands
+both to `uhdrsave`**, which writes them unchanged. Gain map JPEGs lose XMP
+in libvips (LV-9, LV-21); the core adds it back itself (owner decision).
+
+### Gain map JPEG → PQ/HLG: which headroom?
+
+Evidence: Task 5.
+
+- Converting at the file's full boost is exact (ΔE ITP ≤ 0.27).
+- `UHDR2scRGB` can't use any other headroom (LV-17).
+- The spike's own gain application with the ISO 21496-1 weight works for
+  any headroom; the preview needs it too.
+
+Proposed: full boost by default (D-2.7). A headroom setting is for the
+requirements.
+
+### Resizing HDR in linear light?
+
+**Yes:** `resize` on the scRGB float image keeps values above SDR white and
+the average brightness (Task 6).
+
+- Sharp kernels ring below black next to bright highlights. **mitchell** is
+  the HDR default.
+- `thumbnail` isn't HDR-safe (LV-19), so it's used only for gain map JPEGs.
+- When an image is smaller than a fill target, it's left unchanged (owner
+  decision).
+
+### Tone mapping?
+
+**libvips has none:** `scRGB2sRGB` clips everything above SDR white, and
+libultrahdr's curve is internal and dark (Task 7).
+
+**The core tone-maps in Rust:**
+
+- a knee curve on max(R,G,B): identity up to the knee, then a roll-off to
+  the source's peak;
+- **knee at 0.75 × SDR white by default, adjustable per output** (owner
+  decision);
+- the same curve for SDR outputs and for gain map base images;
+- it takes 0.1–0.3 s for 36 MP;
+- the source's peak comes from MaxCLL, the JPEG XL intensity target (needs
+  our own reader, LV-11), the gain map's capacity, or a measured 99.9th
+  percentile.
+
+### Metadata and DPI?
+
+Evidence: Task 8.
+
+- `keep` works the same in every format.
+- **Removing single fields gives fine control:** GPS can be stripped while
+  the rest of EXIF stays, or EXIF cut down to the resolution alone.
+- IPTC is written only to JPEG.
+- DPI needs EXIF in every format but PNG (LV-22).
+- `jpegsave` routes HDR images to `uhdrsave` (LV-20).
+
+### Speed and memory?
+
+Evidence: Tasks 9, 10.
+
+- **Time:** about **6–7 s per 36 MP HDR photo for three outputs** on a
+  20-thread desktop (14–21 s on one thread). The full-size JPEG XL encode
+  takes 75–80% of it.
+- **Memory:** 1.2–1.6 GB peak per image (more on Linux unless glibc's
+  malloc arenas are limited).
+- **So:** one image at a time, with all threads; the decoded image stays
+  lazy.
+
+### Linux, and where libvips comes from?
+
+Evidence: Task 10.
+
+- Fedora 45 packages libvips 8.18.3 and libjxl 0.11.2. With those codecs,
+  lossy JPEG XL from an image with an ICC profile is broken (LV-23).
+- libvips 8.19.0 built from source gives the same results as on Windows,
+  apart from codec version differences.
+
+**The application bundles libvips and its codec libraries on Linux**, built
+from pinned sources (owner decision). On Windows it uses the official build.
 
 ## Task 1: libvips on Windows, spike scaffold
 
@@ -1295,12 +1447,19 @@ virtual size, which isn't comparable with Windows' commit charge.
 - The output files are the same size, except the JPEG XL (3.4 MB against
   3.2 MB).
 
-### Checkpoint 5 (open)
+### Checkpoint 5
 
 Both platforms give the same results, except where the codec library
 versions differ. The report says why for each. The Fedora run also wrote
 `spikes/libvips-check/out/index.html` in the WSL checkout, for a look in
-Chrome on Linux with HDR (through Weaselway):
+Chrome on Linux with HDR (through Weaselway). **Owner's check
+(2026-12-15): it looks the same as on Windows.**
+
+**Owner decision (2026-12-15):** the application bundles libvips and its
+codec libraries on Linux, so that it doesn't depend on outdated
+distribution packages (D-1.2).
+
+The page can be opened again with:
 
 ```sh
 google-chrome ~/dev/light-accretor/spikes/libvips-check/out/index.html

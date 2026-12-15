@@ -331,21 +331,22 @@ HDR sources and libultrahdr's base images, and picks a direction.
   (codec versions, missing features) goes into the report.
 
 **Checkpoint 5:** both platforms give the same results, or the report
-says why not.
+says why not. (Owner's check, 2026-12-15: the page looks the same in Chrome
+on Linux as on Windows.)
 
 ---
 
 ## Task 11: Report, decisions, brief
 
-- [ ] Write `docs/prototype/libvips-feasibility-report.md`: one section per
+- [x] Write `docs/prototype/libvips-feasibility-report.md`: one section per
   question, with the answer, the evidence (tables from the program), and
   what the core has to do itself.
-- [ ] Add decisions to `docs/architecture/decisions.md` (create it from
+- [x] Add decisions to `docs/architecture/decisions.md` (create it from
   Kinoteka's layout): D-1.x for the image library (versions, where it comes
   from on each platform, what we use rs-vips for and what we wrote
   ourselves), D-2.x for HDR handling (working colour space, PQ and HLG
   reference levels, tone mapping direction, gain map creation).
-- [ ] Update `docs/PROJECT_BRIEF.md`: replace each settled **[verify]** with
+- [x] Update `docs/PROJECT_BRIEF.md`: replace each settled **[verify]** with
   the finding, and list what's still open.
 
 ---
