@@ -218,7 +218,7 @@ function and set of primaries we need, losslessly enough?
 **Checkpoint 2:** the owner opens `out/index.html` in Chrome on an HDR
 display (Windows), and checks that every HDR result looks like its reference
 and every SDR result looks normal. Answers: which format × transfer ×
-primaries combinations libvips gets right, and which need help from us.
+primaries combinations libvips gets right, and which need help from us. (Owner's check, 2026-12-15: looks right.)
 
 ---
 
@@ -253,7 +253,7 @@ primaries combinations libvips gets right, and which need help from us.
 
 **Checkpoint 3:** the owner checks the gain map results in Chrome on an HDR
 display and on an SDR display (or with HDR off), since a gain map JPEG must
-look right on both.
+look right on both. (Owner's check, 2026-12-15: looks right.)
 
 ---
 

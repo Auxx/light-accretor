@@ -1,8 +1,6 @@
 # libvips Feasibility Report
 
-> Status: **Done** (2026-12-15). Checkpoints 4 and 5 are settled;
-> Checkpoints 2 and 3 (the owner's look at the round trips and gain map
-> JPEGs in Chrome on Windows) wait for the owner's confirmation. Plan:
+> Status: **Done** (2026-12-15). All five checkpoints are settled. Plan:
 > [`2026-12-15-libvips-feasibility.md`](../superpowers/plans/2026-12-15-libvips-feasibility.md).
 
 This report answers the questions in the plan. **Answers** below gives each
@@ -558,7 +556,7 @@ for PQ, 1000 for HLG), see LV-11.
 - `heifsave` adds a second `colr` box (`nclx` next to ICC) only for HDR
   transfer functions. An SDR AVIF with an ICC profile has no `nclx`.
 
-### Checkpoint 2 (open)
+### Checkpoint 2
 
 Open `spikes/libvips-check/out/index.html` in Chrome on Windows with HDR
 on (`pwsh scripts/spike.ps1 make-refs`, `… roundtrip`, `… html` re-create
@@ -566,6 +564,8 @@ it). Every HDR result should look like the PQ reference under it, with the
 ramp's top half and the 4× patches above SDR white. Every SDR result should
 look normal, with highlights clipped to white. The 10-bit JPEG XL rows are
 expected to be black.
+
+**Owner's check (2026-12-15): the page looks right in Chrome on Windows.**
 
 ## Task 4: Real samples through the round trip
 
@@ -878,7 +878,7 @@ spike's prototype (`own_gainmap`):
   libultrahdr returns (`uhdr_dec_get_base_image`), and restores only EXIF
   and ICC.
 
-### Checkpoint 3 (open)
+### Checkpoint 3
 
 The "Gain map JPEGs" section of `out/index.html`. Check it in Chrome **with
 HDR on** (each gain map JPEG over its reference: S5/S8 original over
@@ -887,6 +887,8 @@ or on an SDR display** (the base image alone should look like a normal SDR
 picture). libultrahdr's own base images are expected to look dark; ours are
 expected to look normal but with clipped highlights, since there's no tone
 mapping yet.
+
+**Owner's check (2026-12-15): the page looks right in Chrome on Windows.**
 
 ## Task 6: Resizing HDR images
 
