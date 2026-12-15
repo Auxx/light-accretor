@@ -17,8 +17,10 @@ $env:PATH = "$Bin;$env:PATH"
 # Paths in the arguments are relative to the caller's folder, so resolve
 # them before moving into the spike folder (where rust-toolchain.toml
 # applies).
-$Resolved = @(foreach ($a in $args) {
-    if ($a -notlike '-*' -and (Test-Path $a)) { (Resolve-Path $a).Path } else { $a }
+# The first argument is the subcommand, never a path.
+$Resolved = @(for ($i = 0; $i -lt $args.Count; $i++) {
+    $a = $args[$i]
+    if ($i -gt 0 -and $a -notlike '-*' -and (Test-Path $a)) { (Resolve-Path $a).Path } else { $a }
 })
 Push-Location (Join-Path $RepoRoot 'spikes/libvips-check')
 try {

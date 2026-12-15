@@ -37,6 +37,9 @@ The repro commands are PowerShell, with the libvips `bin` folder on `PATH`.
 | [LV-10](#lv-10-hdr-signalled-only-by-an-icc-cicp-tag-is-ignored) | Limitation | `pngload`, ICC | A `cicp` tag inside an ICC profile isn't read | Maybe (feature request) |
 | [LV-11](#lv-11-jxlload-doesnt-expose-the-intensity-target) | Limitation | `jxlload`, `jxlsave` | JPEG XL intensity target not exposed on load, and not set from CLLI on save | Maybe |
 | [LV-12](#lv-12-hevc-heif-opens-and-fails-only-on-decode) | Limitation | `heifload` | HEVC HEIF without a decoder opens fine and fails only on decode, with one warning per tile | Maybe |
+| [LV-13](#lv-13-colour-metadata-survives-colour-conversion) | Limitation (docs) | `CICP2scRGB`, `scRGB2CICP`, savers | The source's ICC profile and CICP fields stay attached after conversion and end up in the output | Yes (docs, or remove them) |
+| [LV-14](#lv-14-jxlsave-doesnt-write-orientation-into-the-codestream) | Bug | `jxlsave` | EXIF orientation is copied, but the JPEG XL codestream orientation stays 1, so the image loads sideways | Yes |
+| [LV-15](#lv-15-jpegsave-flattens-alpha-onto-black-silently) | Limitation | `jpegsave` | Alpha is flattened onto black without a warning | Probably not |
 | [RV-1](#rv-1-rs-vips-links-only-libvips) | Bug | rs-vips 0.8.0 | Build script doesn't link glib/gobject on Windows | Yes (rs-vips) |
 
 ## LV-1: `jxlsave` bitdepth below 16 writes a dark image
@@ -305,6 +308,87 @@ one `VIPS-WARNING … error in tile` line per tile to stderr.
 **Workaround in the core:** check `heif-compression` (it's `hevc`) right
 after opening, and report the file as unsupported; route or silence glib
 logging.
+
+## LV-13: Colour metadata survives colour conversion
+
+**Kind:** Limitation (at least a documentation gap). **Found in:** Task 4.
+
+`CICP2scRGB` and `scRGB2CICP` change the pixels but keep the image's
+metadata. `CICP2scRGB`'s documentation says the CICP fields should be
+updated or removed; it says nothing about the ICC profile. `scRGB2CICP`
+writes the four `cicp-*` fields, but takes any it isn't given as options
+from the input image. So the source's **ICC profile**, and for example its
+**matrix coefficients**, end up in the output, and the savers use them:
+
+- `pngsave` writes `iCCP` (the old profile) next to `cICP` (the new
+  encoding);
+- `heifsave` for SDR writes only the ICC profile (an `nclx` box next to an
+  ICC profile only for PQ/HLG), so the new encoding is lost;
+- `jxlsave` for SDR prefers the ICC profile over CICP.
+
+Repro (S6 is an Adobe RGB JPEG; save its pixels as sRGB):
+
+```powershell
+vips icc_import samples/lr/sample-sdr.jpg x.v --embedded --pcs xyz
+vips XYZ2scRGB x.v lin.v
+vips scRGB2CICP lin.v srgb.v --colour-primaries bt709 --transfer-characteristics srgb --depth 8
+vips copy srgb.v leak.png; vips copy srgb.v leak.avif; vips copy srgb.v leak.jxl
+exiftool -ProfileDescription -ColorPrimaries leak.png leak.avif   # PNG: Adobe RGB + BT.709; AVIF: Adobe RGB only
+jxlinfo leak.jxl                                                 # Primaries: Custom (Adobe RGB's)
+```
+
+The AVIF and JPEG XL show sRGB pixels as Adobe RGB everywhere; the PNG only
+in tools that ignore `cICP`.
+
+The matrix case: S3 (AVIF, nclx 9/16/9) decoded and re-encoded with
+`scRGB2CICP` without a `matrix_coefficients` option gives a lossy AVIF
+coded as YCbCr with matrix 9. S7 (PNG, matrix 0) gives RGB.
+
+**To discuss upstream:** should `scRGB2CICP` (and `CICP2scRGB`, which
+produces scRGB) remove `icc-profile-data`, as `vips__foreign_convert_saveable`
+already does for its own scRGB → CICP step? Or at least document it.
+
+**Workaround in the core:** whenever the colour encoding changes, remove
+`icc-profile-data`, set all four `cicp-*` fields explicitly, and update or
+remove `clli-*`.
+
+## LV-14: `jxlsave` doesn't write orientation into the codestream
+
+**Kind:** Bug. **Found in:** Task 4.
+
+An image with `orientation` 6 (from EXIF) saved with `jxlsave` keeps
+Orientation 6 in its EXIF box, but the JPEG XL codestream's own orientation
+(`JxlBasicInfo.orientation`) stays 1. JPEG XL readers use the codestream
+value: `jxlload` reports orientation 1, and `jxlinfo` shows no orientation.
+The image loads sideways. `heifsave` does this right: it writes an `irot`
+box from the orientation.
+
+Repro:
+
+```powershell
+vips resize samples/generated/android2-rotated.jpg small.v 0.25   # keeps orientation 6
+vips jxlsave small.v o.jxl
+vipsheader -f orientation o.jxl   # 1
+exiftool -Orientation o.jxl       # Rotate 90 CW (EXIF)
+```
+
+**To check:** `jxlsave.c` should set `jxl->info.orientation` from
+`vips_image_get_orientation()`, and probably reset the EXIF value to 1, as
+libjxl readers ignore it.
+
+**Workaround in the core:** `autorot` before saving (the core does this
+for every format anyway).
+
+## LV-15: `jpegsave` flattens alpha onto black silently
+
+**Kind:** Limitation. **Found in:** Task 4.
+
+Saving an RGBA image as JPEG drops alpha by flattening onto black (the
+default `background` of the save conversion), with no warning. S14, a
+black icon on a transparent background, becomes an all-black square.
+
+**Workaround in the core:** flatten onto a background chosen by the output
+(white by default?) before saving JPEG, and tell the user.
 
 ## RV-1: rs-vips links only libvips
 

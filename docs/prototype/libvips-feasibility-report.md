@@ -1,6 +1,6 @@
 # libvips Feasibility Report
 
-> Status: **In progress.** Tasks 1–3 done (2026-12-15); Checkpoint 2 (the
+> Status: **In progress.** Tasks 1–4 done (2026-12-15); Checkpoint 2 (the
 > owner's look in Chrome) is open. Plan:
 > [`2026-12-15-libvips-feasibility.md`](../superpowers/plans/2026-12-15-libvips-feasibility.md).
 
@@ -414,3 +414,138 @@ it). Every HDR result should look like the PQ reference under it, with the
 ramp's top half and the 4× patches above SDR white. Every SDR result should
 look normal, with highlights clipped to white. The 10-bit JPEG XL rows are
 expected to be black.
+
+## Task 4: Real samples through the round trip
+
+**Answer:** The real samples confirm Task 3. Lossless PNG, AVIF and JPEG
+XL with the source's own transfer function and primaries reproduce every
+CICP sample exactly, or to within rounding when the bit depth goes down.
+Transparency survives everywhere except JPEG. Two new problems matter for
+the core:
+
+1. **Colour metadata from the source follows the pixels through
+   `CICP2scRGB` / `scRGB2CICP`.** That covers the ICC profile, and any CICP
+   field not passed as an option, such as the matrix coefficients. If the
+   output's primaries differ from the source's, the file gets the wrong
+   profile: S6 (Adobe RGB) saved as CICP sRGB becomes an AVIF or JPEG XL
+   that says Adobe RGB (LV-13).
+2. **JPEG XL doesn't store orientation in the codestream.** A file saved
+   with EXIF orientation 6 loads sideways (LV-14).
+
+### What was run
+
+`samples` (`pwsh scripts/spike.ps1 samples`, 74 s on the dev machine, most
+of it AVIF encoding of the 4K S7):
+
+- Load each sample and decode it to scRGB the way the core would (Task 3's
+  `decode`).
+- Save it in every format that can hold the same transfer function and
+  primaries:
+  - HDR CICP (S3, S4, S7): PNG 16; AVIF 10 and 12; AVIF 10 YCbCr; JPEG XL
+    16 and float.
+  - SDR with H.273 primaries (S11, S14): PNG, AVIF and JPEG XL with CICP;
+    JPEG and WebP with the source's ICC profile (or `srgb`).
+  - ICC-only sources (S6 Adobe RGB, S12 ProPhoto): every format, with the
+    source's own profile.
+  - S12 DaVinci Wide Gamut PQ: only JPEG XL can carry it.
+- Load each result, decode it again, and compare with the first decode.
+- For S14, also compare the alpha band as stored in each file.
+- For orientation, shrink S10 rotated (EXIF orientation 6) to a quarter with
+  `resize`, which keeps the metadata, and save it to every format two ways:
+  as loaded, and after `autorot`. Then reload it, check what libvips and
+  independent tools (exiftool, `jxlinfo`) see, and whether `autorot` gives
+  an upright image.
+- `out/samples.md` and `out/orientation.md` have the full tables, and
+  `out/index.html` shows every result over its original.
+
+### Results (lossless unless it says otherwise)
+
+| Sample | Outputs | ΔE ITP max / mean | Notes |
+| --- | --- | --- | --- |
+| S3 AVIF, PQ BT.2020, 10-bit | PNG 16, AVIF 10 and 12, JPEG XL 16 and float | 0.00 / 0.00 (float 0.02) | The 10-bit source survives 10-bit AVIF exactly. |
+| S4 JPEG XL, PQ BT.2020, 16-bit | PNG 16, JPEG XL 16 and float | ≤ 0.02 / 0.00 | |
+| | AVIF 10, 12 | 0.96 / 0.49; 0.23 / 0.12 | Rounding to 10 or 12 bit. |
+| S7 PNG, PQ BT.2020, 16-bit, 4K | PNG 16, JPEG XL 16 and float | ≤ 0.01 / 0.00 | |
+| | AVIF 10, 12 | 0.81 / 0.28; 0.23 / 0.11 | |
+| S6 JPEG, Adobe RGB (ICC), 8-bit | PNG 8, AVIF 8, JPEG XL 8, WebP (ICC) | 3.7 / 0.10 | lcms float → 8 bit → float. |
+| | JPEG Q 100 | 13.9 / 0.34 | |
+| S11 JPEG, Display P3 (ICC), 8-bit | PNG 8 (CICP 12/13) | 1.2 / 0.21 | Decoded via CICP, against the source's ICC decode. |
+| | AVIF 8, JPEG XL 8, WebP | 0.00 / 0.00 | Decoded via the **source's ICC profile, which leaked into the file** (LV-13). |
+| S12 JPEG XL, ProPhoto (ICC), 16-bit | PNG 16, JPEG XL 16, AVIF 10 | 4.1–4.8 / 0.48–0.52 | lcms at 16 bit is not exact. |
+| | JPEG, WebP (8 bit) | 24 / 2.7; 8.2 / 1.3 | ProPhoto at 8 bit bands. |
+| S12 JPEG XL, DaVinci WG PQ (ICC) | JPEG XL 16 | 62 / 3.3 | LV-5 again: lcms with a PQ profile. |
+| S14 PNG, RGBA, no colour information | PNG, AVIF, JPEG XL, WebP (lossless and lossy) | 0.00 / 0.00 | Alpha kept: exact, lossy AVIF within 5/255. |
+| | JPEG | 0.00 / 0.00 on colour | **Alpha dropped**; flattened onto black, so the black icon becomes an all-black square. |
+
+Lossy results (AVIF Q 60, JPEG XL Q 90, JPEG Q 90, WebP Q 90) average
+ΔE ITP 1.1–2.0 for JPEG XL and 1.8–4.2 for the others. The largest errors,
+50–170, are in small, saturated, bright reds in the Lightroom samples,
+where chroma subsampling and quantisation hit hardest. Picking quality
+settings is for the requirements and Task 9, not a libvips problem.
+
+### Colour metadata leaks into the output (LV-13)
+
+`CICP2scRGB` and `scRGB2CICP` change the pixels but keep the image's
+metadata. Only `scRGB2CICP` rewrites the four `cicp-*` fields, and only
+from its options or, for options not passed, from the **source's** fields.
+So:
+
+- The **ICC profile** of the source stays attached. Savers then use it:
+  - PNG writes `iCCP` next to `cICP`. Browsers follow `cICP`, but tools
+    that read only ICC don't.
+  - SDR AVIF writes only the ICC profile; `heifsave` adds an `nclx` box
+    next to an ICC profile only for PQ or HLG.
+  - SDR JPEG XL gives the ICC profile priority over CICP.
+
+  Repro: S6 (Adobe RGB) → `icc_import` → `XYZ2scRGB` → `scRGB2CICP`
+  (BT.709, sRGB) → save. The PNG says Adobe RGB and BT.709, the AVIF says
+  only Adobe RGB, and the JPEG XL says custom Adobe RGB primaries (checked
+  with exiftool and `jxlinfo`). That gives wrong colours everywhere except
+  in browsers showing the PNG. In this task's results it was harmless only
+  because every output kept the source's primaries: S7's AVIF and JPEG XL
+  carry its PQ profile, and S11's carry "Display P3".
+- **Matrix coefficients** come from the source: S3's lossy AVIF outputs are
+  YCbCr with matrix 9 (S3's own), while S7's (matrix 0 in the source) are
+  RGB. That's why S3's "RGB" and "YCbCr" AVIFs came out identical.
+
+**The core removes `icc-profile-data` (and the `clli-*` fields, if the
+brightness changed) and sets all four `cicp-*` fields itself whenever it
+changes an image's colour encoding.**
+
+### Transparency
+
+- libvips carries alpha correctly through the colour operations:
+  `sRGB2scRGB` scales it to 0–1, and `scRGB2CICP` scales it back to 0–255
+  or 0–65535.
+- PNG, AVIF, JPEG XL and WebP keep it, lossless and lossy.
+- `jpegsave` silently flattens the image onto black. **The core must
+  flatten onto a background it chooses** (a setting of the output) before
+  saving JPEG, or warn.
+
+### Orientation (S10)
+
+| Format | Saved | Loads as | `orientation` after load | In the file | After `autorot` |
+| --- | --- | --- | --- | --- | --- |
+| JPEG | as loaded | 768×1020 | 6 | EXIF 6 | upright ✅ |
+| PNG | as loaded | 768×1020 | 6 | EXIF 6 (`eXIf`) | upright ✅ |
+| WebP | as loaded | 768×1020 | 6 | EXIF 6 | upright ✅ |
+| AVIF | as loaded | 1020×768 | 1 | `irot` 3 **and** EXIF 6 | upright ✅ (libheif applies `irot` on load) |
+| JPEG XL | as loaded | 768×1020 | 1 | EXIF 6, but codestream orientation 1 | **sideways** ❌ |
+| all | after `autorot` | 1020×768 | 1 | EXIF 1 | upright ✅ |
+
+- libvips reads EXIF orientation but doesn't apply it on load (Task 2).
+  JPEG, PNG and WebP keep it as EXIF.
+- `heifsave` turns orientation into an `irot` box, and `heifload` applies
+  it. The AVIF still carries the stale EXIF orientation 6. A viewer that
+  applied both would rotate twice; browsers use `irot` only.
+- `jxlsave` copies EXIF but doesn't set the JPEG XL codestream's
+  orientation, which is what JPEG XL readers (libvips, libjxl, browsers) go
+  by. The file loads sideways (LV-14).
+- **The core applies `autorot` before saving** (and writes orientation 1).
+  That's correct in every format, and simplest. Whether Chrome honours EXIF
+  orientation in PNG and WebP is part of the visual check: the page's
+  orientation section shows every file.
+
+`samples/README.md` said the rotated S10 should look "Portrait when shown
+correctly". Its pixels are portrait (3072×4080), so orientation 6 shows it
+as landscape. The README now says so.

@@ -14,6 +14,7 @@ mod icc;
 mod inspect;
 mod refs;
 mod roundtrip;
+mod samples;
 
 #[derive(Parser)]
 #[command(about = "libvips feasibility checks for Light Accretor")]
@@ -45,7 +46,13 @@ enum Command {
         #[arg(long)]
         only: Option<String>,
     },
-    /// Write out/index.html from out/roundtrip.tsv
+    /// Round-trip the real samples; check transparency and orientation
+    Samples {
+        /// Only samples whose file name contains this (or with this ID)
+        #[arg(long)]
+        only: Option<String>,
+    },
+    /// Write out/index.html from out/roundtrip.tsv and out/samples.tsv
     Html,
 }
 
@@ -67,6 +74,7 @@ fn main() -> Result<()> {
         Command::Inspect { paths, all } => inspect::run(&paths, all),
         Command::MakeRefs => refs::run(&out_dir()),
         Command::Roundtrip { only } => roundtrip::run(&out_dir(), &samples_dir(), only.as_deref()),
+        Command::Samples { only } => samples::run(&out_dir(), &samples_dir(), only.as_deref()),
         Command::Html => html::run(&out_dir()),
     };
     Vips::shutdown();

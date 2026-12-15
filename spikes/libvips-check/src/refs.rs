@@ -21,7 +21,7 @@ use rs_vips::voption::{Setter, VOption};
 use crate::colour::{self, BT709, BT2020, P3, Primaries, Rgb};
 
 pub struct Reference {
-    pub name: &'static str,
+    pub name: String,
     pub width: usize,
     pub height: usize,
     /// Linear BT.709, 1.0 = SDR white, RGB interleaved.
@@ -60,7 +60,7 @@ fn ramp() -> Reference {
             data.extend_from_slice(&[v, v, v]);
         }
     }
-    Reference { name: "ramp", width: w, height: h, data }
+    Reference { name: "ramp".into(), width: w, height: h, data }
 }
 
 pub const PATCH: usize = 64;
@@ -106,7 +106,7 @@ fn patches() -> Reference {
             }
         }
     }
-    Reference { name: "patches", width: w, height: h, data }
+    Reference { name: "patches".into(), width: w, height: h, data }
 }
 
 fn detail() -> Reference {
@@ -130,7 +130,7 @@ fn detail() -> Reference {
             data.extend_from_slice(&[v as f32; 3]);
         }
     }
-    Reference { name: "detail", width: w, height: h, data }
+    Reference { name: "detail".into(), width: w, height: h, data }
 }
 
 pub fn run(out: &Path) -> Result<()> {

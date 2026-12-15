@@ -22,7 +22,7 @@ use crate::refs::{self, Reference};
 // ------------------------------------------------------------ combos
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Fmt {
+pub(crate) enum Fmt {
     Png,
     Avif,
     Jxl,
@@ -31,7 +31,7 @@ enum Fmt {
 }
 
 impl Fmt {
-    fn ext(self) -> &'static str {
+    pub(crate) fn ext(self) -> &'static str {
         match self {
             Fmt::Png => "png",
             Fmt::Avif => "avif",
@@ -40,7 +40,7 @@ impl Fmt {
             Fmt::Webp => "webp",
         }
     }
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Fmt::Png => "PNG",
             Fmt::Avif => "AVIF",
@@ -52,7 +52,7 @@ impl Fmt {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Tf {
+pub(crate) enum Tf {
     Srgb,
     Pq,
     Hlg,
@@ -63,7 +63,7 @@ enum Tf {
 }
 
 impl Tf {
-    fn cicp(self) -> i32 {
+    pub(crate) fn cicp(self) -> i32 {
         match self {
             Tf::Srgb => 13,
             Tf::Pq => 16,
@@ -72,7 +72,7 @@ impl Tf {
             Tf::Icc => 2,
         }
     }
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Tf::Srgb => "sRGB",
             Tf::Pq => "PQ",
@@ -84,7 +84,7 @@ impl Tf {
 }
 
 #[derive(Clone, Debug)]
-enum Enc {
+pub(crate) enum Enc {
     /// scRGB2CICP with these primaries and transfer function.
     Cicp { prim: Primaries, code: i32, tf: Tf },
     /// scRGB → XYZ → icc_export with this profile (file or libvips built-in
@@ -95,26 +95,26 @@ enum Enc {
 }
 
 impl Enc {
-    fn prim(&self) -> Primaries {
+    pub(crate) fn prim(&self) -> Primaries {
         match self {
             Enc::Cicp { prim, .. } | Enc::Icc { prim, .. } => *prim,
             Enc::Auto => BT709,
         }
     }
-    fn tf(&self) -> Tf {
+    pub(crate) fn tf(&self) -> Tf {
         match self {
             Enc::Cicp { tf, .. } | Enc::Icc { tf, .. } => *tf,
             Enc::Auto => Tf::Linear,
         }
     }
-    fn label(&self) -> String {
+    pub(crate) fn label(&self) -> String {
         match self {
             Enc::Cicp { prim, tf, .. } => format!("{} {} (CICP)", tf.name(), prim.name),
             Enc::Icc { label, .. } => format!("{label} (ICC)"),
             Enc::Auto => "scRGB saved as is".into(),
         }
     }
-    fn slug(&self) -> String {
+    pub(crate) fn slug(&self) -> String {
         let s = match self {
             Enc::Cicp { prim, tf, .. } => format!("{}-{}", tf.name(), prim.name),
             Enc::Icc { label, .. } => format!("icc-{label}"),
@@ -125,7 +125,7 @@ impl Enc {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Bits {
+pub(crate) enum Bits {
     B8,
     B10,
     B12,
@@ -134,7 +134,7 @@ enum Bits {
 }
 
 impl Bits {
-    fn n(self) -> i32 {
+    pub(crate) fn n(self) -> i32 {
         match self {
             Bits::B8 => 8,
             Bits::B10 => 10,
@@ -143,22 +143,22 @@ impl Bits {
             Bits::Float => 32,
         }
     }
-    fn name(self) -> String {
+    pub(crate) fn name(self) -> String {
         if self == Bits::Float { "float".into() } else { self.n().to_string() }
     }
 }
 
 #[derive(Clone, Debug)]
-struct Combo {
-    fmt: Fmt,
-    bits: Bits,
-    enc: Enc,
-    lossless: bool,
+pub(crate) struct Combo {
+    pub(crate) fmt: Fmt,
+    pub(crate) bits: Bits,
+    pub(crate) enc: Enc,
+    pub(crate) lossless: bool,
     /// AVIF only: write YCbCr (this matrix) instead of libvips' RGB default.
-    matrix: Option<i32>,
+    pub(crate) matrix: Option<i32>,
 }
 
-fn cicp(prim: Primaries, tf: Tf) -> Enc {
+pub(crate) fn cicp(prim: Primaries, tf: Tf) -> Enc {
     let code = if prim.name == BT709.name {
         1
     } else if prim.name == P3.name {
@@ -279,7 +279,7 @@ fn extract_profiles(samples: &Path, out: &Path) -> Result<Profiles> {
 const PCS_XYZ: i32 = 1;
 const INTENT_RELATIVE: i32 = 1;
 
-fn encode(r: &VipsImage, c: &Combo) -> Result<VipsImage> {
+pub(crate) fn encode(r: &VipsImage, c: &Combo) -> Result<VipsImage> {
     let depth = if c.bits == Bits::B8 { 8 } else { 16 };
     let mut img = match &c.enc {
         Enc::Auto => return Ok(r.copy()?),
@@ -316,7 +316,7 @@ fn encode(r: &VipsImage, c: &Combo) -> Result<VipsImage> {
     Ok(img)
 }
 
-fn save(img: &VipsImage, c: &Combo, path: &str) -> Result<()> {
+pub(crate) fn save(img: &VipsImage, c: &Combo, path: &str) -> Result<()> {
     let bits = c.bits.n();
     match c.fmt {
         Fmt::Png => img.pngsave_with_opts(path, VOption::new().set("bitdepth", if bits == 8 { 8 } else { 16 }))?,
@@ -345,7 +345,7 @@ fn save(img: &VipsImage, c: &Combo, path: &str) -> Result<()> {
 
 // ------------------------------------------------------------ decode
 
-fn int(img: &VipsImage, name: &str) -> Option<i32> {
+pub(crate) fn int(img: &VipsImage, name: &str) -> Option<i32> {
     match img.get_typeof(name) {
         Ok(t) if t != 0 => img.get_int(name).ok(),
         _ => None,
@@ -419,7 +419,7 @@ thread_local! {
     static DECODE_AS_IS: std::cell::RefCell<Option<VipsImage>> = const { std::cell::RefCell::new(None) };
 }
 
-fn floats(img: &VipsImage) -> Result<Vec<f32>> {
+pub(crate) fn floats(img: &VipsImage) -> Result<Vec<f32>> {
     let img = if img.get_format()? != BandFormat::Float { img.cast(BandFormat::Float)? } else { img.copy()? };
     let img = if img.get_bands() > 3 { img.extract_band_with_opts(0, VOption::new().set("n", 3))? } else { img };
     let bytes = img.write_to_memory();
@@ -460,7 +460,7 @@ pub struct Stats {
     pub worst: Option<(usize, usize, Rgb, Rgb)>,
 }
 
-fn compare(r: &Reference, got: &[f32], prim: &Primaries, tf: Tf, to2020: &Mat) -> Result<Stats> {
+pub(crate) fn compare(r: &Reference, got: &[f32], prim: &Primaries, tf: Tf, to2020: &Mat) -> Result<Stats> {
     let n = r.width * r.height;
     if got.len() != n * 3 {
         bail!("decoded {} values, expected {}", got.len(), n * 3);
@@ -510,10 +510,12 @@ pub struct Row {
     pub stats: Option<Stats>,
     pub note: String,
     pub tags: String,
+    /// The image to show under the result in the HTML page.
+    pub ref_img: String,
 }
 
 pub const TSV_HEADER: &str =
-    "reference\tfile\tformat\tbits\tencoding\tmode\tsize\tmethod\tmax_lin\tde_max\tde_p99\tde_mean\tclip_pct\tnote\ttags";
+    "reference\tfile\tformat\tbits\tencoding\tmode\tsize\tmethod\tmax_lin\tde_max\tde_p99\tde_mean\tclip_pct\tnote\ttags\tref_img";
 
 pub fn run(out: &Path, samples: &Path, filter: Option<&str>) -> Result<()> {
     let profiles = extract_profiles(samples, out)?;
@@ -521,7 +523,7 @@ pub fn run(out: &Path, samples: &Path, filter: Option<&str>) -> Result<()> {
     let mut rows = Vec::new();
     let all = combos(&profiles);
     for r in refs::for_roundtrip() {
-        let dir = out.join("rt").join(r.name);
+        let dir = out.join("rt").join(&r.name);
         std::fs::create_dir_all(&dir)?;
         let src = r.to_vips()?;
         for c in &all {
@@ -538,7 +540,8 @@ pub fn run(out: &Path, samples: &Path, filter: Option<&str>) -> Result<()> {
                 let _ = write!(encoding, ", YCbCr matrix {m}");
             }
             let mut row = Row {
-                reference: r.name.into(),
+                reference: r.name.clone(),
+                ref_img: format!("refs/{}-pq.png", r.name),
                 file: rel,
                 format: c.fmt.name().into(),
                 bits: c.bits.name(),
@@ -566,7 +569,7 @@ pub fn run(out: &Path, samples: &Path, filter: Option<&str>) -> Result<()> {
             rows.push(row);
         }
     }
-    tags::fill(out, &mut rows);
+    tags::fill(out, &mut rows, "rt");
     write_tsv(&out.join("roundtrip.tsv"), &rows)?;
     write_md(&out.join("roundtrip.md"), &rows)?;
     println!("{} results → {}", rows.len(), out.join("roundtrip.md").display());
@@ -626,14 +629,14 @@ fn one(r: &Reference, src: &VipsImage, c: &Combo, path: &PathBuf, to2020: &Mat) 
     Ok((d.method, stats, note))
 }
 
-fn short(r: &Row) -> String {
+pub(crate) fn short(r: &Row) -> String {
     match &r.stats {
         Some(s) => format!("ΔE ITP max {:.2} p99 {:.2} mean {:.2}, clip {:.1}% [{}] {}", s.de_max, s.de_p99, s.de_mean, s.clip_pct, r.method, r.note),
         None => r.note.clone(),
     }
 }
 
-fn write_tsv(path: &Path, rows: &[Row]) -> Result<()> {
+pub(crate) fn write_tsv(path: &Path, rows: &[Row]) -> Result<()> {
     let mut s = String::from(TSV_HEADER);
     s.push('\n');
     for r in rows {
@@ -649,17 +652,23 @@ fn write_tsv(path: &Path, rows: &[Row]) -> Result<()> {
         };
         let _ = writeln!(
             s,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{a}\t{b}\t{p}\t{c}\t{d}\t{}\t{}",
-            r.reference, r.file, r.format, r.bits, r.encoding, r.mode, r.size, r.method, r.note, r.tags
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{a}\t{b}\t{p}\t{c}\t{d}\t{}\t{}\t{}",
+            r.reference, r.file, r.format, r.bits, r.encoding, r.mode, r.size, r.method, r.note, r.tags, r.ref_img
         );
     }
     std::fs::write(path, s)?;
     Ok(())
 }
 
-fn write_md(path: &Path, rows: &[Row]) -> Result<()> {
+pub(crate) fn write_md(path: &Path, rows: &[Row]) -> Result<()> {
     let mut s = String::new();
-    for reference in ["ramp", "patches"] {
+    let mut names: Vec<&str> = Vec::new();
+    for r in rows {
+        if !names.contains(&r.reference.as_str()) {
+            names.push(&r.reference);
+        }
+    }
+    for reference in names {
         let _ = writeln!(s, "\n### `{reference}`\n");
         let _ = writeln!(
             s,
@@ -693,11 +702,11 @@ fn write_md(path: &Path, rows: &[Row]) -> Result<()> {
 /// Reads the colour tags back with tools other than libvips: exiftool for
 /// PNG (`cICP`), AVIF (`nclx`) and ICC profiles; jxlinfo (libjxl's tools)
 /// for JPEG XL.
-mod tags {
+pub(crate) mod tags {
     use super::*;
 
-    pub fn fill(out: &Path, rows: &mut [Row]) {
-        let exif = exiftool(out).unwrap_or_else(|e| {
+    pub fn fill(out: &Path, rows: &mut [Row], subdir: &str) {
+        let exif = exiftool(out, subdir).unwrap_or_else(|e| {
             eprintln!("exiftool: {e}");
             Default::default()
         });
@@ -722,7 +731,7 @@ mod tags {
 
     /// `JXLINFO`, else `jxlinfo` on PATH, else the owner's install in
     /// C:\soft\libjxl\bin.
-    fn find_jxlinfo() -> Option<PathBuf> {
+    pub(crate) fn find_jxlinfo() -> Option<PathBuf> {
         if let Some(p) = std::env::var_os("JXLINFO") {
             return Some(PathBuf::from(p));
         }
@@ -761,7 +770,7 @@ mod tags {
     }
 
     /// One exiftool run over all results: file → "cICP …; nclx …; ICC …".
-    fn exiftool(out: &Path) -> Result<std::collections::HashMap<String, String>> {
+    fn exiftool(out: &Path, subdir: &str) -> Result<std::collections::HashMap<String, String>> {
         let o = Command::new("exiftool")
             .current_dir(out)
             .args([
@@ -774,7 +783,7 @@ mod tags {
                 "-QuickTime:MatrixCoefficients", "-QuickTime:VideoFullRangeFlag",
                 "-ICC_Profile:ProfileDescription",
                 "-ICC-cicp:ColorPrimaries", "-ICC-cicp:TransferCharacteristics",
-                "rt",
+                subdir,
             ])
             .output()
             .context("running exiftool")?;

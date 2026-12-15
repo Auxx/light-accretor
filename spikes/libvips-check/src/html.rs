@@ -33,7 +33,14 @@ fn grade(de: &str) -> &'static str {
 
 pub fn run(out: &Path) -> Result<()> {
     let tsv = std::fs::read_to_string(out.join("roundtrip.tsv")).context("run `roundtrip` first")?;
-    let rows: Vec<Row> = tsv.lines().skip(1).map(|l| Row { f: l.split('\t').collect() }).collect();
+    let samples_tsv = std::fs::read_to_string(out.join("samples.tsv")).unwrap_or_default();
+    let orient_tsv = std::fs::read_to_string(out.join("orientation.tsv")).unwrap_or_default();
+    let rows: Vec<Row> = tsv
+        .lines()
+        .skip(1)
+        .chain(samples_tsv.lines().skip(1))
+        .map(|l| Row { f: l.split('\t').collect() })
+        .collect();
 
     let mut h = String::new();
     h.push_str(
@@ -58,6 +65,10 @@ p, li { max-width: 70em; }
 .labels { display: flex; font-size: 11px; color: var(--muted); }
 .labels span { width: 64px; text-align: center; overflow: hidden; white-space: nowrap; }
 nav a { color: var(--fg); margin-right: 12px; }
+.pair.sample img { width: min(100%, 800px); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+figure { margin: 0; font-size: 12px; }
+img.orient { display: block; max-width: 100%; max-height: 240px; }
 </style></head><body>
 <h1>libvips 8.19.0 round trips</h1>
 <p>Open in Chrome on Windows with HDR on. Each result (top) sits on the reference
@@ -72,10 +83,19 @@ just noticeable. <span class="ok">green</span> &lt; 2, <span class="warn">amber<
 "#,
     );
 
-    let refs_names = ["ramp", "patches"];
+    let mut refs_names: Vec<&str> = Vec::new();
+    for row in &rows {
+        if !refs_names.contains(&row.get(0)) {
+            refs_names.push(row.get(0));
+        }
+    }
+    let id = |r: &str| r.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
     h.push_str("<nav>");
-    for r in refs_names {
-        let _ = write!(h, "<a href=\"#{r}\">{r}</a>");
+    for r in &refs_names {
+        let _ = write!(h, "<a href=\"#{}\">{}</a>", id(r), esc(r));
+    }
+    if !orient_tsv.is_empty() {
+        h.push_str("<a href=\"#orientation\">orientation</a>");
     }
     h.push_str("</nav>");
 
@@ -84,8 +104,15 @@ just noticeable. <span class="ok">green</span> &lt; 2, <span class="warn">amber<
         .map(|(l, _, _)| format!("<span>{}</span>", esc(l)))
         .collect();
 
-    for r in refs_names {
-        let _ = write!(h, "<h2 id=\"{r}\">{r}</h2>");
+    for r in refs_names.iter().copied() {
+        let sample = r != "ramp" && r != "patches";
+        let _ = write!(h, "<h2 id=\"{}\">{}</h2>", id(r), esc(r));
+        if sample {
+            h.push_str(
+                "<p class=\"muted\">Real sample: each result (top) sits on the original file (bottom); \
+                 they should look the same. Compared with the first decode of the original.</p>",
+            );
+        }
         if r == "patches" {
             h.push_str("<p class=\"muted\">Top row: largest channel at SDR white. Bottom row: at 4× SDR white.</p>");
         }
@@ -124,11 +151,43 @@ just noticeable. <span class="ok">green</span> &lt; 2, <span class="warn">amber<
             }
             let _ = write!(
                 h,
-                "<div class=\"pair\"><img loading=\"lazy\" src=\"{}\" alt=\"result\">\
-                 <img loading=\"lazy\" src=\"refs/{r}-pq.png\" alt=\"reference\"></div></div>",
-                esc(row.get(1))
+                "<div class=\"pair{}\"><img loading=\"lazy\" src=\"{}\" alt=\"result\">\
+                 <img loading=\"lazy\" src=\"{}\" alt=\"reference\"></div></div>",
+                if sample { " sample" } else { "" },
+                esc(row.get(1)),
+                esc(row.get(15))
             );
         }
+    }
+    if !orient_tsv.is_empty() {
+        h.push_str(
+            "<h2 id=\"orientation\">Orientation (S10 with EXIF orientation 6)</h2>\
+             <p>Every image here should look the same as the original at the top: the photo turned 90° \
+             clockwise, in landscape. <i>As loaded</i> files keep orientation 6 in their metadata; \
+             <i>after autorot</i> files have the pixels rotated and orientation 1.</p>\
+             <figure><img class=\"orient\" src=\"../../../samples/generated/android2-rotated.jpg\" alt=\"original\">\
+             <figcaption class=\"muted\">Original (JPEG, orientation 6)</figcaption></figure><div class=\"grid\">",
+        );
+        for line in orient_tsv.lines().skip(1) {
+            let f: Vec<&str> = line.split('\t').collect();
+            let g = |i: usize| f.get(i).copied().unwrap_or("");
+            let cls = if g(7).contains('✅') { "ok" } else { "bad" };
+            let _ = write!(
+                h,
+                "<figure><img class=\"orient\" loading=\"lazy\" src=\"{}\" alt=\"{}\">\
+                 <figcaption><b>{}</b>, {}<br><span class=\"muted\">loads {} · orientation field {} · {}</span>\
+                 <br><span class=\"{cls}\">libvips + autorot: {}</span></figcaption></figure>",
+                esc(g(2)),
+                esc(g(0)),
+                esc(g(0)),
+                esc(g(1)),
+                esc(g(4)),
+                esc(g(5)),
+                esc(g(6)),
+                esc(g(7)),
+            );
+        }
+        h.push_str("</div>");
     }
     h.push_str("</body></html>\n");
     let path = out.join("index.html");

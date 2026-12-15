@@ -224,12 +224,12 @@ primaries combinations libvips gets right, and which need help from us.
 
 ## Task 4: Real samples through the round trip
 
-- [ ] Run the same round trip on the real samples (S3, S4, S6, S7, S11, S12,
+- [x] Run the same round trip on the real samples (S3, S4, S6, S7, S11, S12,
   S14): load, convert to scRGB, save to every supported format with the
   same transfer function and primaries, load again, compare.
-- [ ] Check that transparency survives (S14), and that orientation is
+- [x] Check that transparency survives (S14), and that orientation is
   handled (applied or kept, S10).
-- [ ] Add the results to `out/index.html`.
+- [x] Add the results to `out/index.html`.
 
 ---
 
