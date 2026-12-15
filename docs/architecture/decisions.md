@@ -138,7 +138,9 @@ LV-n and RV-n are the problems in
   - libultrahdr's own path isn't used: its base image is dark, its gain map
     always spans 49×, and it's BT.709 only (LV-16).
   - The gain map's resolution and filtering are for the core: half
-    resolution, point-sampled, lost a third of the peak in Task 9.
+    resolution, point-sampled, lost a third of the peak in Task 9. Settled
+    by [REQ-HDR-004](../requirements/hdr.md#req-hdr-004-pq-or-hlg--gain-map-jpeg):
+    full resolution, no filtering (owner decision, 2026-12-15).
 
   (Feasibility check, 2026-12-15.)
 - **D-2.7** **Gain map JPEG → PQ/HLG** applies the gain map with the

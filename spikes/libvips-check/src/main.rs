@@ -11,6 +11,7 @@ use rs_vips::{Vips, VipsImage, bindings};
 mod colour;
 mod compare;
 mod gainmap;
+mod gmres;
 mod html;
 mod icc;
 mod inspect;
@@ -60,6 +61,8 @@ enum Command {
     },
     /// Gain map JPEGs: read, resize, create, convert to PQ/HLG
     Gainmap,
+    /// Gain map resolution and filtering (for REQ-HDR)
+    GainmapRes,
     /// Resizing HDR images: kernels, thumbnail vs resize, fits
     Resize,
     /// HDR → SDR tone mapping: libvips, libultrahdr, BT.2390 prototype
@@ -111,6 +114,7 @@ fn main() -> Result<()> {
         Command::Roundtrip { only } => roundtrip::run(&out_dir(), &samples_dir(), only.as_deref()),
         Command::Samples { only } => samples::run(&out_dir(), &samples_dir(), only.as_deref()),
         Command::Gainmap => gainmap::run(&out_dir(), &samples_dir()),
+        Command::GainmapRes => gmres::run(&out_dir(), &samples_dir()),
         Command::Resize => resizing::run(&out_dir(), &samples_dir()),
         Command::Tonemap => tonemap::run(&out_dir(), &samples_dir()),
         Command::Metadata => metadata::run(&out_dir(), &samples_dir()),

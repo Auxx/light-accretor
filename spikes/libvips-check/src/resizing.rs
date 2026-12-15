@@ -35,7 +35,7 @@ const KERNELS: &[(&str, Kernel)] = &[
 
 /// 256×256 at 0.18 (mid grey) with an 8×8 square and a 1-pixel vertical
 /// line at 10× SDR white: highlights to ring around.
-fn highlights() -> Reference {
+pub(crate) fn highlights() -> Reference {
     let (w, h) = (256usize, 256usize);
     let mut data = vec![0.18f32; w * h * 3];
     for y in 0..h {
