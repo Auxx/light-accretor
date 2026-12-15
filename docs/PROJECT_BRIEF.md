@@ -220,12 +220,13 @@ Settled by the libvips feasibility check (2026-12-15):
   D-1.2).
 - **Gain map JPEG → PQ/HLG:** the file's full boost by default (owner
   decision, D-2.7).
+- **Default resize kernel for HDR:** mitchell (owner decision, D-2.4).
 
 Still open:
 
 - Whether gain map JPEG → PQ/HLG outputs get a headroom setting (for the
   requirements).
-- Which resampling kernels to offer (mitchell is the HDR default, D-2.4).
+- Which resampling kernels to offer besides mitchell.
 - HDR JPEG XL with custom primaries: libvips can't write a structured
   custom colour encoding (LV-5), so the core needs its own way, or leaves
   it out.

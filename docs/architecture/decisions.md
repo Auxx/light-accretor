@@ -110,7 +110,7 @@ LV-n and RV-n are the problems in
   `autorot`:
   - The default kernel for HDR is **mitchell**: sharper kernels ring below
     black next to bright highlights. Which kernels to offer is for the
-    requirements. _(My call for the default.)_
+    requirements. (Owner decision, 2026-12-15.)
   - Light Accretor never enlarges. An image smaller than a "fill" target is
     left unchanged rather than cropped to the target's shape. (Owner
     decision, 2026-12-15.)
