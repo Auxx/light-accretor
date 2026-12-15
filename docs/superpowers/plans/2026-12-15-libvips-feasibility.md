@@ -310,10 +310,10 @@ HDR sources and libultrahdr's base images, and picks a direction.
 
 ## Task 9: Speed and memory
 
-- [ ] On S13 (or a synthetic 24 MP HDR image): load once, produce three
+- [x] On S13 (or a synthetic 24 MP HDR image): load once, produce three
   outputs (thumbnail AVIF, full-size JPEG XL, gain map JPEG). Measure time
   and peak memory, and how both change with `Vips::concurrency_set`.
-- [ ] Note the numbers in the report as input for the non-functional
+- [x] Note the numbers in the report as input for the non-functional
   requirements.
 
 ---

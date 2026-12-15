@@ -28,7 +28,7 @@ use crate::roundtrip;
 // ------------------------------------------------------------ curves
 
 #[derive(Clone, Copy, Debug)]
-enum Curve {
+pub(crate) enum Curve {
     /// What `scRGB2sRGB` does: clip at SDR white.
     Clip,
     /// libultrahdr's `ReinhardMap` with this headroom (× SDR white).
@@ -61,7 +61,7 @@ impl Curve {
 }
 
 /// Maps the max(R,G,B) of a pixel (× SDR white) to its SDR value.
-struct Mapper {
+pub(crate) struct Mapper {
     curve: Curve,
     // BT.2390 constants, in PQ.
     pq_lw: f64,
@@ -70,7 +70,7 @@ struct Mapper {
 }
 
 impl Mapper {
-    fn new(curve: Curve) -> Mapper {
+    pub(crate) fn new(curve: Curve) -> Mapper {
         let mut m = Mapper { curve, pq_lw: 0.0, max_lum: 0.0, ks: 0.0 };
         if let Curve::Bt2390(peak) = curve {
             m.pq_lw = colour::pq_encode(peak * colour::SDR_WHITE_NITS);
@@ -80,7 +80,7 @@ impl Mapper {
         m
     }
 
-    fn map(&self, y: f64) -> f64 {
+    pub(crate) fn map(&self, y: f64) -> f64 {
         match self.curve {
             Curve::Clip => y.min(1.0),
             Curve::Reinhard(h) => y * (1.0 + y / (h * h)) / (1.0 + y),

@@ -14,6 +14,7 @@ mod html;
 mod icc;
 mod inspect;
 mod metadata;
+mod perf;
 mod refs;
 mod resizing;
 mod roundtrip;
@@ -64,6 +65,16 @@ enum Command {
     Tonemap,
     /// Metadata: keep, DPI, GPS, orientation, gain map XMP
     Metadata,
+    /// Speed and memory on S13, per libvips concurrency (runs perf-child)
+    Perf,
+    /// One perf configuration (run by `perf` in a fresh process)
+    #[command(hide = true)]
+    PerfChild {
+        #[arg(long)]
+        concurrency: usize,
+        #[arg(long)]
+        mode: String,
+    },
     /// Write out/index.html from out/roundtrip.tsv and out/samples.tsv
     Html,
 }
@@ -91,6 +102,8 @@ fn main() -> Result<()> {
         Command::Resize => resizing::run(&out_dir(), &samples_dir()),
         Command::Tonemap => tonemap::run(&out_dir(), &samples_dir()),
         Command::Metadata => metadata::run(&out_dir(), &samples_dir()),
+        Command::Perf => perf::run(&out_dir(), &samples_dir()),
+        Command::PerfChild { concurrency, mode } => perf::child(&out_dir(), &samples_dir(), concurrency, &mode),
         Command::Html => html::run(&out_dir()),
     };
     Vips::shutdown();

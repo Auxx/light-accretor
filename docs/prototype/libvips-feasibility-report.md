@@ -1,6 +1,6 @@
 # libvips Feasibility Report
 
-> Status: **In progress.** Tasks 1–8 done (2026-12-15); Checkpoint 4 decided;
+> Status: **In progress.** Tasks 1–9 done (2026-12-15); Checkpoint 4 decided;
 > Checkpoints 2 and 3 (the owner's look in Chrome) are open. Plan:
 > [`2026-12-15-libvips-feasibility.md`](../superpowers/plans/2026-12-15-libvips-feasibility.md).
 
@@ -1093,7 +1093,88 @@ writes orientation 1, so dropping EXIF is always safe.
   reads them, so it fails instead of writing a plain JPEG. To strip
   metadata from a gain map JPEG, keep `Gainmap` and remove the unwanted
   fields one by one.
-- To keep XMP in gain map JPEGs, the core would have to add it to the
-  finished file itself: insert an APP1 XMP segment, merged with the
-  `hdrgm` XMP that libultrahdr writes. That's for the requirements to
-  decide.
+- **Owner decision (2026-12-15):** where libvips loses XMP, the core adds
+  it itself. For gain map JPEGs that means reading the source's XMP with
+  `jpegload` (or its own parser) on load, and inserting an APP1 XMP segment
+  into the finished file on save, merged with the `hdrgm` XMP that
+  libultrahdr writes.
+
+## Task 9: Speed and memory
+
+**Answer:** For one 36 MP HDR photo (S13), all three outputs take
+**7 s with 8 or more threads and 21 s with one**, at a peak of
+**1.2–1.6 GB**. The full-size JPEG XL encode dominates (5.4–16.7 s). More
+than 8 threads barely helps on this machine, and keeping the decoded image
+in memory saves little but costs about 400 MB. **The core should process
+one image at a time with all threads**, rather than several images in
+parallel, and keep the decoded image lazy.
+
+`perf` (`pwsh scripts/spike.ps1 perf`, 96 s) runs each configuration in a
+child process of its own, so that the OS's peak memory figures belong to
+that configuration alone. It writes `out/perf.md` and `out/perf/`.
+
+### What was run
+
+From S13 (7360×4912 JPEG XL, PQ BT.2020, 16 bit, 3 MB): load and decode to
+scRGB once, then produce the three outputs a typical profile has:
+
+1. **Thumbnail AVIF:** long edge 1024, `resize` with mitchell, PQ BT.2020,
+   10 bit, YCbCr (matrix 9), Q 60. 53 KB.
+2. **Full-size JPEG XL:** PQ BT.2020, 16 bit, Q 90 (libjxl's default
+   effort). 3.2 MB.
+3. **Gain map JPEG with our own base image:** knee tone map at 0.75 into
+   Display P3 8 bit (peak from the 99.9th percentile), a 3-band gain map at
+   half resolution, `uhdrsave` Q 90. 6.0 MB.
+   - In Rust over `f32`/`u8` buffers, on as many threads as libvips gets.
+   - This is the intended design, not Task 5's prototype, which keeps
+     several `f64` copies of the image.
+   - The gain map is point-sampled at half resolution, so its quality isn't
+     judged here.
+
+*lazy*: every output reads from the lazily decoded image. *memory*: the
+decoded scRGB image is copied to memory once (`copy_memory`) first.
+
+| Threads | Mode | Load + decode | Thumbnail AVIF | Full JPEG XL | Gain map JPEG | Total | Peak working set | Peak commit | libvips' own high-water mark |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | lazy | 0.01 s | 2.58 s | 16.70 s | 2.00 s | **21.3 s** | 1195 MB | 1193 MB | 641 MB |
+| 2 | lazy | 0.01 s | 1.44 s | 10.47 s | 1.32 s | 13.2 s | 1199 MB | 1198 MB | 900 MB |
+| 4 | lazy | 0.01 s | 0.84 s | 7.51 s | 0.94 s | 9.3 s | 1454 MB | 1394 MB | 1181 MB |
+| 8 | lazy | 0.01 s | 0.59 s | 6.26 s | 0.77 s | 7.6 s | 1208 MB | 1207 MB | 643 MB |
+| 20 | lazy | 0.01 s | 0.60 s | 5.78 s | 0.71 s | **7.1 s** | 1226 MB | 1228 MB | 643 MB |
+| 1 | memory | 1.02 s | 1.65 s | 16.36 s | 1.96 s | 21.0 s | 1607 MB | 1603 MB | 925 MB |
+| 4 | memory | 0.42 s | 0.49 s | 7.24 s | 0.95 s | 9.1 s | 1613 MB | 1616 MB | 1228 MB |
+| 20 | memory | 0.35 s | 0.36 s | 5.42 s | 0.72 s | 6.9 s | 1640 MB | 1651 MB | 927 MB |
+
+The machine is the dev PC with 20 logical CPUs, under Windows 11.
+
+### What the numbers say
+
+- **The JPEG XL encode is the cost.** At 16 bit, Q 90 and default effort it
+  takes 75–80% of the time, and it scales poorly beyond 4–8 threads
+  (libjxl's own threading). Lower effort is the obvious lever if JPEG XL
+  outputs are too slow; that's to be measured when the requirements set
+  the options.
+- **Everything else is fast:** thumbnail AVIF 0.4–0.6 s, tone map + gain map
+  + `uhdrsave` 0.7 s with 8+ threads. The Rust tone map and gain map scale
+  with the thread count (2.0 s → 0.7 s).
+- **Loading is lazy.** `jxlload` decodes on first use, and the whole image
+  at once (libjxl doesn't decode in tiles). "Load + decode" in lazy mode is
+  only opening the file; the decode lands in the first output.
+- **Memory:**
+  - About 1.2 GB per 36 MP image. The decoded scRGB float image alone is
+    434 MB (36 MP × 3 × 4 bytes), and the gain map path holds one more
+    `f32` copy plus the 8-bit base and gain map.
+  - `copy_memory` adds about 400 MB and saves only 0.2–0.3 s in total.
+  - libvips' own allocations peak at 0.64–1.2 GB, depending on how many
+    threads each hold buffers.
+- **Inputs for the non-functional requirements:**
+  - About 7 s per 36 MP HDR image for three outputs on an 8+ thread
+    desktop, and about 21 s on one thread.
+  - About 1.2–1.6 GB peak per image being processed. Processing 4 such
+    images in parallel would need 5–6 GB and wouldn't be faster, because
+    libvips and libjxl already use the cores. So: one image at a time,
+    all threads.
+  - Batch time scales with the number of images × outputs; the full-size
+    JPEG XL dominates.
+- The same measurement runs on Fedora in Task 10. The child reads
+  `VmHWM`/`VmPeak` from `/proc` there.
