@@ -691,8 +691,8 @@ fn write_md(path: &Path, rows: &[Row]) -> Result<()> {
 // ------------------------------------------------------------ tags
 
 /// Reads the colour tags back with tools other than libvips: exiftool for
-/// PNG (`cICP`), AVIF (`nclx`) and ICC profiles; jxlinfo for JPEG XL, if
-/// `scripts/fetch-jxl-tools.ps1` has fetched it.
+/// PNG (`cICP`), AVIF (`nclx`) and ICC profiles; jxlinfo (libjxl's tools)
+/// for JPEG XL.
 mod tags {
     use super::*;
 
@@ -701,50 +701,63 @@ mod tags {
             eprintln!("exiftool: {e}");
             Default::default()
         });
-        let jxlinfo = find_jxlinfo(out);
+        let jxlinfo = find_jxlinfo();
+        if jxlinfo.is_none() {
+            eprintln!("jxlinfo not found: set JXLINFO or put it on PATH");
+        }
         for r in rows.iter_mut() {
-            let mut t = exif.get(&r.file.replace('/', std::path::MAIN_SEPARATOR_STR)).cloned()
-                .or_else(|| exif.get(&r.file).cloned())
-                .unwrap_or_default();
+            let mut t = exif.get(&r.file).cloned().unwrap_or_default();
             if r.format == "JPEG XL" {
-                match &jxlinfo {
-                    Some(exe) => {
-                        if let Ok(o) = Command::new(exe).arg(out.join(&r.file)).output() {
-                            let text = String::from_utf8_lossy(&o.stdout);
-                            let line = text
-                                .lines()
-                                .find(|l| l.to_lowercase().contains("color space") || l.contains("Color space"))
-                                .unwrap_or("")
-                                .trim()
-                                .to_string();
-                            t = format!("jxlinfo: {line}");
-                        }
-                    }
-                    None => t = "not checked (no jxlinfo)".into(),
-                }
+                t = match &jxlinfo {
+                    Some(exe) => match Command::new(exe).arg(out.join(&r.file)).output() {
+                        Ok(o) => summarise_jxlinfo(&String::from_utf8_lossy(&o.stdout)),
+                        Err(e) => format!("jxlinfo failed: {e}"),
+                    },
+                    None => "not checked (no jxlinfo)".into(),
+                };
             }
             r.tags = t;
         }
     }
 
-    fn find_jxlinfo(out: &Path) -> Option<PathBuf> {
-        let root = out.join("../../../third_party/libjxl/windows-x86_64");
-        walk(&root).into_iter().find(|p| p.file_name().is_some_and(|n| n == "jxlinfo.exe"))
+    /// `JXLINFO`, else `jxlinfo` on PATH, else the owner's install in
+    /// C:\soft\libjxl\bin.
+    fn find_jxlinfo() -> Option<PathBuf> {
+        if let Some(p) = std::env::var_os("JXLINFO") {
+            return Some(PathBuf::from(p));
+        }
+        let exe = if cfg!(windows) { "jxlinfo.exe" } else { "jxlinfo" };
+        let on_path = std::env::var_os("PATH")
+            .and_then(|paths| std::env::split_paths(&paths).map(|d| d.join(exe)).find(|p| p.is_file()));
+        on_path.or_else(|| {
+            let p = PathBuf::from(r"C:\soft\libjxl\bin\jxlinfo.exe");
+            p.is_file().then_some(p)
+        })
     }
 
-    fn walk(dir: &Path) -> Vec<PathBuf> {
-        let mut v = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(dir) {
-            for e in rd.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    v.extend(walk(&p));
-                } else {
-                    v.push(p);
-                }
-            }
+    /// "16-bit RGB; Rec.2100 / PQ / D65" or "16-bit RGB; ICC profile (688 bytes)".
+    fn summarise_jxlinfo(text: &str) -> String {
+        let field = |name: &str| {
+            text.lines()
+                .find_map(|l| l.trim().strip_prefix(name).map(|v| v.trim().to_string()))
+        };
+        let depth = text
+            .lines()
+            .find_map(|l| l.split_once(", ").and_then(|(_, rest)| rest.split_once(", ")).map(|(_, d)| d.trim().to_string()))
+            .filter(|_| text.contains("JPEG XL image"))
+            .unwrap_or_default();
+        let colour = match (field("Primaries:"), field("Transfer function:"), field("White point:")) {
+            (Some(p), Some(t), Some(w)) => format!("{p} / {t} / {w}"),
+            _ => match text.lines().find(|l| l.contains("ICC profile")) {
+                Some(l) => format!("ICC profile ({})", l.split(',').next().unwrap_or("").trim()),
+                None => "no colour encoding".into(),
+            },
+        };
+        let mut s = format!("jxlinfo: {depth}; {colour}");
+        if let Some(it) = field("Intensity target:") {
+            s.push_str(&format!("; intensity target {it}"));
         }
-        v
+        s
     }
 
     /// One exiftool run over all results: file → "cICP …; nclx …; ICC …".

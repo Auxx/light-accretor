@@ -1,0 +1,324 @@
+# libvips 8.19.0 Issues
+
+> Status: **Collecting.** Problems found during the
+> [libvips feasibility check](../superpowers/plans/2026-12-15-libvips-feasibility.md),
+> kept here so that they can be analysed in more detail and turned into bug
+> reports once the plan is finished. Evidence is in the
+> [feasibility report](libvips-feasibility-report.md).
+
+Versions: libvips 8.19.0 (official Windows build `vips-dev-x64-all-8.19.0`,
+with libjxl 0.13.0, libheif 1.23.7, aom 3.15.3, libpng 1.6.59, libuhdr
+2.0.2), rs-vips 0.8.0. Source references are to the `v8.19.0` tag.
+
+Each issue has a kind:
+
+- **Bug:** libvips does something wrong, and it's confirmed by a test.
+- **Limitation:** works as designed or documented, but Light Accretor has
+  to work around it.
+- **Suspected:** from reading the source; not yet confirmed by a test.
+
+Every issue also records how the Light Accretor core works around it.
+
+The repro commands are PowerShell, with the libvips `bin` folder on `PATH`.
+
+## Summary
+
+| ID | Kind | Area | Short description | Report upstream? |
+| --- | --- | --- | --- | --- |
+| [LV-1](#lv-1-jxlsave-bitdepth-below-16-writes-a-dark-image) | Bug | `jxlsave` | `bitdepth` 10 or 12 on 16-bit input writes an image ~64× (or 16×) too dark | Yes |
+| [LV-2](#lv-2-cicp2scrgb-skips-the-transfer-function-for-float-input) | Bug | `CICP2scRGB` | Float input with PQ/HLG CICP gets no transfer function | Yes |
+| [LV-3](#lv-3-cicp2scrgb-ignores-its-options-and-its-defaults) | Bug | `CICP2scRGB` | Options ignored; documented defaults not applied; uninitialised variables | Yes |
+| [LV-4](#lv-4-unspecified-cicp-values-are-decoded-as-bt709-and-linear) | Limitation | `CICP2scRGB`, `jxlload` | Primaries/transfer 2 ("unspecified") silently become BT.709/linear | Maybe (warn or fail) |
+| [LV-5](#lv-5-hdr-with-custom-primaries-only-through-icc-profiles) | Limitation | colour, `jxlsave` | Custom primaries need ICC; PQ ICC through lcms is inaccurate in the shadows | Maybe (feature request) |
+| [LV-6](#lv-6-scrgb2cicp-clips-after-the-hlg-inverse-ootf) | Limitation | `scRGB2CICP` | Out-of-gamut colours change brightness in HLG | Probably not |
+| [LV-7](#lv-7-built-in-p3-profile-is-the-compact-sp3c) | Limitation | `profile_load` | Built-in `p3` profile differs slightly from Display P3 | Probably not |
+| [LV-8](#lv-8-avif-from-scrgb2cicp-is-encoded-as-rgb) | Limitation | `scRGB2CICP` + `heifsave` | Lossy AVIF is coded as RGB 4:4:4, not YCbCr | Maybe (docs) |
+| [LV-9](#lv-9-uhdrload-drops-xmp) | Bug | `uhdrload` | Gain map JPEGs load without their XMP | Yes, after Task 8 |
+| [LV-10](#lv-10-hdr-signalled-only-by-an-icc-cicp-tag-is-ignored) | Limitation | `pngload`, ICC | A `cicp` tag inside an ICC profile isn't read | Maybe (feature request) |
+| [LV-11](#lv-11-jxlload-doesnt-expose-the-intensity-target) | Limitation | `jxlload`, `jxlsave` | JPEG XL intensity target not exposed on load, and not set from CLLI on save | Maybe |
+| [LV-12](#lv-12-hevc-heif-opens-and-fails-only-on-decode) | Limitation | `heifload` | HEVC HEIF without a decoder opens fine and fails only on decode, with one warning per tile | Maybe |
+| [RV-1](#rv-1-rs-vips-links-only-libvips) | Bug | rs-vips 0.8.0 | Build script doesn't link glib/gobject on Windows | Yes (rs-vips) |
+
+## LV-1: `jxlsave` bitdepth below 16 writes a dark image
+
+**Kind:** Bug. **Found in:** Task 3.
+
+With a 16-bit (`ushort`) input and `bitdepth` 10 or 12, the JPEG XL file
+holds the image divided by 2^(16−bitdepth) and requantised. The file header
+says 10 (or 12) bit, and both `jxlload` and libjxl's own `djxl` decode it
+the same way, so the encoder side is at fault.
+
+Repro (a 0…65535 grey ramp):
+
+```powershell
+vips identity id.v --ushort --size 65536
+vips bandjoin "id.v id.v id.v" rgb.v
+vips copy rgb.v in16.png --interpretation rgb16
+vips jxlsave in16.png b10.jxl --bitdepth 10 --lossless
+vips jxlsave in16.png b12.jxl --bitdepth 12 --lossless
+vips max b10.jxl   # 1025, expected 65535
+vips max b12.jxl   # 4097, expected 65535
+```
+
+Lossy (`--bitdepth 10` without `--lossless`) gives 1024. 16 bit, and
+8 bit from `uchar` input, are correct.
+
+**Analysis so far:** `jxlsave.c` shifts `ushort` input right by
+16 − bitdepth (`vips_rshift_const1`), keeps `JXL_TYPE_UINT16`, and calls
+`JxlEncoderSetFrameBitDepth` with `JXL_BIT_DEPTH_FROM_CODESTREAM`, which
+should tell libjxl that the samples are already in the codestream's range.
+The result looks as if libjxl still treated them as full-range 16-bit
+(`FROM_PIXEL_FORMAT`): 1023/65535 × 1023 ≈ 16, decoded as 16 × 64.06 =
+1025. To check:
+
+- whether `JxlEncoderSetFrameBitDepth` is called after
+  `JxlEncoderAddImageFrame` or on other frame settings, or fails silently;
+- whether libjxl 0.13.0 honours `FROM_CODESTREAM` for `UINT16` input;
+- whether libvips' CI tests `bitdepth` < 16.
+
+**Workaround in the core:** save JPEG XL at 16 bit or float only.
+
+## LV-2: `CICP2scRGB` skips the transfer function for float input
+
+**Kind:** Bug (or an undocumented limitation). **Found in:** Task 3.
+
+`jxlload` returns float JPEG XL files as `float`/`scrgb` images that hold
+the file's signal values (PQ or HLG), plus CICP fields. `CICP2scRGB` on
+float input (`CICP2SCRGB_LOOPF`) applies the primaries matrix and, for HLG,
+the OOTF, but no transfer function. The OOTF is then applied to non-linear
+values.
+
+Repro (a float PQ BT.2020 JPEG XL of a 0…10× SDR white ramp, from
+`spike roundtrip`):
+
+```powershell
+vips CICP2scRGB jxl-float-pq-bt2020-lossless.jxl f.v
+vips max f.v   # 0.83, expected 10.0 (the same image as 16-bit PNG gives 10.0004)
+```
+
+Decoding is off by ΔE ITP 155–223.
+
+**Analysis so far:** in `CICP2scRGB.c`, `build()` maps `scRGB`
+interpretation to `VIPS_FORMAT_FLOAT` input and builds no LUT for it. The
+loop for float doesn't call `vips_CICP2scRGB_transfer()`. The open question
+is what libvips intends a float image with PQ CICP fields to mean: signal
+values, or already-linear light. `jxlload` labels it `scrgb`, which says
+linear. One of the two operations is wrong. A clean fix is probably either:
+
+- `jxlload` asks libjxl for linear output (`JxlDecoderSetPreferredColorProfile`)
+  when it labels an image `scrgb`; or
+- `CICP2scRGB` applies the transfer function to float input.
+
+**Workaround in the core:** quantise float to 16 bit before `CICP2scRGB`,
+or decode float with our own transfer functions.
+
+## LV-3: `CICP2scRGB` ignores its options and its defaults
+
+**Kind:** Bug. **Found in:** Task 3 (source), confirmed by test.
+
+`vips_CICP2scRGB_build()` reads the image's CICP fields into local
+variables `cicp_primaries` and `cicp_transfer`, and copies them into the
+object's fields only when the matching option isn't set. It then builds the
+matrix and the LUT from the **local variables**, not from the object's
+fields. So:
+
+- options passed by the caller are ignored when the image has CICP fields;
+- on an image without CICP fields, the local variables are never set
+  (uninitialised), and neither the options nor the documented defaults
+  (BT.709, sRGB transfer) are used.
+
+Repro:
+
+```powershell
+# An sRGB-tagged 16-bit PNG, asking for PQ BT.2020 instead:
+vips CICP2scRGB png-16-srgb-srgb-lossless.png b.v --transfer-characteristics pq --colour-primaries bt2020
+vips max b.v      # 1.0: options ignored (PQ would give up to 49)
+
+# An untagged 16-bit ramp, with or without options:
+vips CICP2scRGB in16.png n.v
+vips avg n.v      # 0.5: data passed through as linear, not decoded as sRGB
+```
+
+The untagged result depends on stack contents (it happened to be
+"unknown transfer", so values passed through), so it may differ between
+builds.
+
+`scRGB2CICP` reads the same way but builds from the object's fields, so its
+options work.
+
+**Workaround in the core:** always set the four CICP fields on the image
+before `CICP2scRGB`, and never pass its options.
+
+## LV-4: Unspecified CICP values are decoded as BT.709 and linear
+
+**Kind:** Limitation. **Found in:** Tasks 2 and 3.
+
+`jxlload` reports JPEG XL custom primaries as CICP primaries 2
+("unspecified"), and a gamma that H.273 has no code for (such as ProPhoto's
+1.8) as transfer 2. `CICP2scRGB` maps primaries it doesn't know to the
+identity matrix (BT.709) and transfers it doesn't know to "pass through"
+(linear), without an error or a warning. So a custom-primaries JPEG XL
+decoded through CICP gets the wrong colours silently.
+
+Samples: S12 (`samples/generated/prophoto-sdr.jxl`: CICP 2/2;
+`samples/generated/davinci-wg-pq.jxl`: CICP 2/16).
+
+**To discuss upstream:** `CICP2scRGB` could fail on values it can't
+convert, or `jxlload` could leave out the CICP fields it can't express.
+
+**Workaround in the core:** use the ICC profile whenever CICP primaries or
+transfer is 2.
+
+## LV-5: HDR with custom primaries only through ICC profiles
+
+**Kind:** Limitation. **Found in:** Task 3.
+
+`scRGB2CICP` and `jxlsave` know only H.273 primaries, so JPEG XL with
+custom primaries can only be written by attaching an ICC profile
+(`icc_export`). For PQ that has two problems:
+
+- **Accuracy:** with libjxl's own DaVinci Wide Gamut PQ profile (from S12),
+  lcms gets the shadows wrong. About 1.4 nits comes back as 0.6, which gives
+  a ramp ΔE ITP mean of 5.5 and a maximum of 31 at 16 bit lossless.
+- **Signalling:** lossless JPEG XL keeps the ICC profile as is (`jxlinfo`:
+  "688-byte ICC profile"), so after loading there are **no** CICP fields,
+  and PQ can only be recognised from the profile itself (its `cicp` tag, or
+  libjxl's `…_PeQ` description). Lossy JPEG XL converts the profile into a
+  structured encoding (custom xy, PQ), which loads as CICP 2/16.
+
+**To check:** whether the shadow error comes from lcms' handling of a
+sampled PQ curve (interpolation), from `icc_export`/`icc_import` precision,
+or from the profile's table size.
+
+**Possible feature request:** let `jxlsave` take custom primaries
+(a structured `JxlColorEncoding`) without an ICC profile, for example from
+`cicp-*` plus primaries/white point metadata.
+
+**Workaround in the core:** do the matrix and transfer function for custom
+primaries in our own code.
+
+## LV-6: `scRGB2CICP` clips after the HLG inverse OOTF
+
+**Kind:** Limitation. **Found in:** Task 3.
+
+For HLG, `scRGB2CICP` converts to the target primaries, applies the inverse
+OOTF to the unclipped values (negative components included, for colours
+outside the target gamut), and clips per channel after the OETF. An
+out-of-gamut colour therefore changes brightness: BT.2020 blue at 1× SDR
+white, written as HLG Display P3, comes back as 1.187 instead of 1.117
+(ΔE ITP 4). In-gamut colours are exact.
+
+Not a bug as such: any clipping is a choice. It only matters if Light
+Accretor wants gamut mapping.
+
+**Workaround in the core:** clip to the target gamut before `scRGB2CICP`,
+if this turns out to be visible.
+
+## LV-7: Built-in `p3` profile is the compact "sP3C"
+
+**Kind:** Limitation. **Found in:** Task 3.
+
+`vips_profile_load("p3")` (used with `icc_export output_profile=p3`) gives
+the compact "sP3C" profile. Compared with Lightroom's "Display P3" (S11):
+red Z is 0 instead of −0.00105, and blue Z is 0.78308 instead of 0.78407.
+In JPEG and WebP that shifts the clipped P3 red corner by ΔE ITP 8.5.
+Everything else is within 0.4.
+
+**Workaround in the core:** embed a full Display P3 profile.
+
+## LV-8: AVIF from `scRGB2CICP` is encoded as RGB
+
+**Kind:** Limitation. **Found in:** Task 3.
+
+`scRGB2CICP` sets `cicp-matrix-coefficients` to 0 (identity). `heifsave`
+passes that to libheif's `nclx`, and identity forces 4:4:4 RGB coding in
+AV1. That's needed for lossless, but unusual for lossy. With the matrix set
+to 9 (BT.2020) or 1 (BT.709) before saving, libheif encodes YCbCr (the
+`nclx` stays correct: 9/16/9/1). On the synthetic ramp that was 16–20%
+smaller and at least as accurate. To re-measure on real images in Task 9.
+
+**Workaround in the core:** set the matrix coefficients for lossy AVIF.
+
+## LV-9: `uhdrload` drops XMP
+
+**Kind:** Bug (probably). **Found in:** Task 2.
+
+Gain map JPEGs (S5, S8) load with `uhdrload` without an `xmp-data` field.
+`jpegload` on the same file gives 738 bytes of XMP (S5), with Lightroom's
+`xmpMM` document IDs as well as `hdrgm`. So any gain map JPEG → other
+format conversion loses the source's XMP.
+
+Repro:
+
+```powershell
+vips jpegload samples/lr/sample.jpg a.v; vipsheader -a a.v | Select-String xmp   # xmp-data: 738 bytes
+vips uhdrload samples/lr/sample.jpg b.v; vipsheader -a b.v | Select-String xmp   # nothing
+```
+
+**To check in Task 8:** whether `uhdrsave` writes XMP from the image, and
+whether libultrahdr's API makes the primary image's XMP available at all.
+
+**Workaround in the core:** read XMP with `jpegload` (or our own parser)
+and attach it to the image.
+
+## LV-10: HDR signalled only by an ICC `cicp` tag is ignored
+
+**Kind:** Limitation. **Found in:** Task 2.
+
+DaVinci Resolve's HDR PNGs (S1, S2) carry no `cICP` chunk; they describe
+HDR with an ICC v4.4 profile whose `cicp` tag says 9/16 or 9/18. `pngload`
+reads only the `cICP` chunk, so libvips sees an SDR image with an ICC
+profile.
+
+**Possible feature request:** set the `cicp-*` fields from an ICC
+profile's `cicp` tag when the file has no other CICP signal.
+
+**Workaround in the core:** parse the profile's `cicp` tag (the spike's
+`icc.rs`) and set the `cicp-*` fields ourselves. Task 7 and the HDR PNG
+prototype cover the rest of the repair.
+
+## LV-11: `jxlload` doesn't expose the intensity target
+
+**Kind:** Limitation. **Found in:** Tasks 2 and 3.
+
+- On load, the JPEG XL intensity target (S4: 704 nits, S13: 604 nits)
+  isn't exposed as a metadata field. PNG `cLLI` and AVIF `clli` are
+  (`clli-*`).
+- On save, `jxlsave` sets the intensity target only from a `stonits` field,
+  not from `clli-*`. libvips' PQ files get libjxl's default of 10000 nits,
+  and HLG files 1000 (checked with `jxlinfo`).
+
+Tone mapping (Task 7) needs the source's peak brightness.
+
+**Workaround in the core:** read the intensity target ourselves, or measure
+the peak from the pixels; set `stonits` before saving.
+
+## LV-12: HEVC HEIF opens and fails only on decode
+
+**Kind:** Limitation. **Found in:** Task 1.
+
+With no HEVC decoder in the build, opening an HEVC HEIF succeeds (header,
+size, bands). The failure only comes when pixels are read: "Support for
+this compression format has not been built in: HEVC". libvips also prints
+one `VIPS-WARNING … error in tile` line per tile to stderr.
+
+**Workaround in the core:** check `heif-compression` (it's `hevc`) right
+after opening, and report the file as unsupported; route or silence glib
+logging.
+
+## RV-1: rs-vips links only libvips
+
+**Kind:** Bug (rs-vips 0.8.0). **Found in:** Task 1.
+
+On Windows (MSVC), rs-vips' `build.rs` links only `libvips.lib` (when
+vcpkg doesn't find libvips). Its safe wrapper calls glib and gobject
+directly (`g_object_unref`, `g_value_*`, `g_free`, …), so the link fails
+unless the application also links `libglib-2.0.lib` and
+`libgobject-2.0.lib`. The non-Windows fallback does link `glib-2.0` and
+`gobject-2.0`.
+
+rs-vips 0.8.0 also has no way to list an image's metadata fields
+(`vips_image_get_fields`) or to get the raw `VipsImage*`; the spike calls
+the C API through `rs_vips::bindings` for that. Possible feature request.
+
+**Workaround in the core:** link glib and gobject in our own `build.rs`.

@@ -282,11 +282,12 @@ Each is described below.
   - "ΔE ITP max" counts pixels of at least 1 nit only. Near black, one
     8-bit step is ΔE ITP 7–25, which says nothing about tagging. The p99 and
     mean cover all pixels.
-- Tags are checked with exiftool 13.54: `cICP` in PNG, `nclx` in AVIF, and
-  ICC profile descriptions. **JPEG XL tags are not checked yet:**
-  `scripts/fetch-jxl-tools.ps1` fetches libjxl 0.13.0's `jxlinfo`, but
-  running a downloaded binary needs the owner's go-ahead. `roundtrip` uses
-  `jxlinfo` automatically once it's there.
+- Tags are checked with exiftool 13.54 (`cICP` in PNG, `nclx` in AVIF,
+  and ICC profile descriptions) and with `jxlinfo` from libjxl 0.12.0 (the
+  JPEG XL colour encoding). libjxl's tools are the owner's local install;
+  `roundtrip` looks for `jxlinfo` in `JXLINFO`, then on `PATH`, then in
+  `C:\soft\libjxl\bin`. The tools are one minor version behind the libjxl
+  0.13.0 in libvips, which doesn't matter for reading the header.
 - `html` writes `out/index.html`, which shows every result above its
   reference.
 
@@ -303,13 +304,13 @@ the lossless results unless it says otherwise.
 | AVIF | 10, 12 | PQ, HLG × BT.2020, P3 | `nclx` …/0/1 | 10 bit: 0.7–0.8 / 0.5–0.7; 12 bit: 0.2 / 0.1–0.2 | ✅ (lossy: mean 0.6–1.0 / 1.0–3.6) |
 | AVIF | 8, 10 | sRGB × sRGB, P3, BT.2020 | `nclx` …/13/0/1 | 8 bit: 1.4 / 1.0; 10 bit: 0.7 / 0.3 | ✅ |
 | AVIF | 8, 10 | Adobe RGB (ICC) | ICC "Adobe RGB (1998)" only, no `nclx` | 2.6 / 0.3 | ✅ |
-| JPEG XL | **10** | PQ, HLG × BT.2020, P3, custom | not checked | **≈ 520–600** | ❌ libvips bug 1 |
-| JPEG XL | 16 | PQ, HLG × BT.2020, P3 | not checked | 0.02 / 0.01 | ✅ (lossy: mean 0.3 / 0.8) |
-| JPEG XL | float | PQ, HLG × BT.2020, P3 | not checked | 0.02 / 0.02 | ⚠️ only through 16 bit (bug 2) |
-| JPEG XL | 16 | PQ × DaVinci Wide Gamut (ICC) | not checked | 31 / 14 (mean 5.5 / 2.1) | ⚠️ limit 3 |
-| JPEG XL | 8 | sRGB × sRGB, P3 | not checked | 1.4 / 0.4 | ✅ |
-| JPEG XL | 8 | Adobe RGB, ProPhoto (ICC) | not checked | 2.6 / 0.3; 3.5 / 1.5 | ✅ |
-| JPEG XL | float | scRGB saved as is (linear BT.709) | not checked | 0.00 / 0.00 | ✅ exact; loads as CICP 1/8 |
+| JPEG XL | **10** | PQ, HLG × BT.2020, P3, custom | 10-bit, Rec.2100 or P3 / PQ or HLG (correct; the pixels are wrong) | **≈ 520–600** | ❌ libvips bug 1 |
+| JPEG XL | 16 | PQ, HLG × BT.2020, P3 | 16-bit, Rec.2100 or P3 / PQ or HLG / D65 | 0.02 / 0.01 | ✅ (lossy: mean 0.3 / 0.8) |
+| JPEG XL | float | PQ, HLG × BT.2020, P3 | 32-bit float, Rec.2100 or P3 / PQ or HLG / D65 | 0.02 / 0.02 | ⚠️ only through 16 bit (bug 2) |
+| JPEG XL | 16 | PQ × DaVinci Wide Gamut (ICC) | lossless: the ICC profile as is; lossy: custom xy / PQ / D65 | 31 / 14 (mean 5.5 / 2.1) | ⚠️ limit 3 |
+| JPEG XL | 8 | sRGB × sRGB, P3 | sRGB or P3 / sRGB / D65 | 1.4 / 0.4 | ✅ |
+| JPEG XL | 8 | Adobe RGB, ProPhoto (ICC) | lossless: the ICC profile as is; lossy: custom xy / gamma, ProPhoto with a D50 white | 2.6 / 0.3; 3.5 / 1.5 | ✅ |
+| JPEG XL | float | scRGB saved as is (linear BT.709) | 32-bit float, sRGB / Linear / D65 | 0.00 / 0.00 | ✅ exact; loads as CICP 1/8 |
 | JPEG | 8 | sRGB, Display P3, Adobe RGB (ICC) | ICC "sRGB", "sP3C", "Adobe RGB (1998)" | 2.2–2.6 / 0.6, **8.5**, 1.2 | ✅, with a P3 caveat (below) |
 | WebP | 8 | sRGB, Display P3 (ICC) | ICC "sRGB", "sP3C" | 2.2 / 0.03, **8.0** | ✅ lossless; lossy 4:2:0 bleeds at saturated edges |
 | PNG, AVIF | 16, 12 | scRGB saved as is | `cICP` / `nclx` 9/16/0/1 | 0.02 / 0.01; 0.2 / 0.2 | ✅ libvips picks PQ BT.2020 itself |
@@ -323,6 +324,12 @@ Clipping behaved as expected everywhere:
   pixels, depending on the target).
 
 ### libvips bugs and limits found
+
+These are collected, with repro commands, in
+[`libvips-issues.md`](libvips-issues.md) (LV-1 to LV-8 here), for analysis
+and bug reports once the plan is finished. `jxlinfo` also shows that
+libvips leaves the JPEG XL intensity target at libjxl's default (10000 nits
+for PQ, 1000 for HLG), see LV-11.
 
 1. **`jxlsave` with `bitdepth` < 16 on 16-bit input (bug).** libvips shifts
    the samples down to the requested depth (`vips_rshift_const1`), sets

@@ -36,6 +36,9 @@ the same program.
 - `samples/README.md`: the sample manifest (see Task 0).
 - `spikes/libvips-check/`: kept in the repository as a reference until the
   core replaces it.
+- `docs/prototype/libvips-issues.md`: libvips (and rs-vips) problems found
+  on the way, with repro commands, to analyse and report upstream after the
+  plan.
 
 ## What we already know (from the rs-vips 0.8.0 source, 2026-12-15)
 
@@ -203,12 +206,12 @@ function and set of primaries we need, losslessly enough?
 
   Lossless where the format allows it (so that errors come from tagging,
   not compression), then once at a typical lossy quality.
-- [ ] Check with an independent tool that the tags in the files are what a
+- [x] Check with an independent tool that the tags in the files are what a
   browser reads: `cICP` chunk in PNG, `nclx` in AVIF, the colour encoding
   in JPEG XL (`jxlinfo`), and ICC profiles (`exiftool`). Note which tools
   were used.
-  (PNG, AVIF, JPEG and WebP done with exiftool 13.54. JPEG XL waits for
-  `jxlinfo`: `scripts/fetch-jxl-tools.ps1` needs the owner's go-ahead.)
+  (exiftool 13.54 for PNG, AVIF, JPEG and WebP; `jxlinfo` from the owner's
+  libjxl 0.12.0 tools in `C:\soft\libjxl\bin` for JPEG XL.)
 - [x] Subcommand `html`: write `out/index.html` that shows every result next
   to the reference, for viewing in Chrome.
 
