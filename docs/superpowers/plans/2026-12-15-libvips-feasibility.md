@@ -87,7 +87,7 @@ The owner is putting real sample images into `samples/`. The synthetic images
 from Task 3 cover the numeric checks; the real samples catch what real
 applications get wrong.
 
-- [ ] Add `samples/README.md` with one row per file:
+- [x] Add `samples/README.md` with one row per file:
 
   | Column | Example |
   | --- | --- |
@@ -100,7 +100,11 @@ applications get wrong.
   | Expected look | "Sun highlights well above SDR white" |
   | Notes | Known non-compliant: … |
 
-- [ ] Wanted samples (✓ = needed for a task below; tick what exists):
+- [x] Wanted samples. All exist except **S9** (no iPhone; S5 and S8 carry
+  ISO 21496-1 metadata, but next to `hdrgm` XMP, so an ISO-only file isn't
+  covered). **S12** is generated from S4 and S6 by
+  `samples/tools/make_custom_primaries.py`, and a copy of S10 with
+  orientation 6 is in `samples/generated/`. (2026-12-15)
 
   | # | Sample | Tasks |
   | --- | --- | --- |

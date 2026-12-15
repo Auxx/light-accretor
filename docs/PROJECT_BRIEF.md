@@ -53,9 +53,14 @@ Only formats that web browsers support.
   don't. (Verified by the owner in another application, 2026-12-14.)
 - **Non-compliant HDR PNGs:** some applications (for example DaVinci Resolve)
   write HDR PNGs that don't follow the PNG specification. Light Accretor
-  should read them too, and write them correctly. This needs its own
-  prototype to find out exactly what these files get wrong and how to repair
-  them.
+  should read them too, and write them correctly. What Resolve gets wrong
+  (owner, confirmed on samples S1 and S2): it describes HDR with an ICC v4.4
+  profile in an `iCCP` chunk, which carries a `cicp` tag inside, as an early
+  HDR PNG draft did. The final specification uses a `cICP` chunk, so
+  applications that follow it show these files wrongly. The repair is likely
+  to be: read the CICP values from the profile's `cicp` tag and write a
+  `cICP` chunk. A separate prototype confirms this and covers other
+  applications' files.
 - JPEG XL is supported by all major browsers since October 2026.
 
 ---
