@@ -1,7 +1,7 @@
 # libvips Feasibility Report
 
-> Status: **In progress.** Tasks 1–4 done (2026-12-15); Checkpoint 2 (the
-> owner's look in Chrome) is open. Plan:
+> Status: **In progress.** Tasks 1–5 done (2026-12-15); Checkpoints 2 and 3
+> (the owner's look in Chrome) are open. Plan:
 > [`2026-12-15-libvips-feasibility.md`](../superpowers/plans/2026-12-15-libvips-feasibility.md).
 
 This report answers the questions in the plan, one section per task, with
@@ -549,3 +549,189 @@ changes an image's colour encoding.**
 `samples/README.md` said the rotated S10 should look "Portrait when shown
 correctly". Its pixels are portrait (3072×4080), so orientation 6 shows it
 as landscape. The README now says so.
+
+## Task 5: Gain map JPEGs
+
+**Answer:** libvips reads gain map JPEGs correctly and can write them, but
+its HDR → gain map JPEG path goes through libultrahdr's built-in defaults,
+which don't fit Light Accretor. **The core should make the SDR base image
+and the gain map itself and hand both to `uhdrsave`.** That works: libvips
+writes our base image, gain map and metadata unchanged.
+
+- **Reading.** `UHDR2scRGB` matches the spike's own ISO 21496-1 gain
+  application within ΔE ITP mean 0.01–0.05. It **always applies the full
+  boost**, the file's maximum headroom: there's no option for the display's
+  headroom. Rendering for a given headroom (the ISO 21496-1 weight) is easy
+  to do ourselves; the spike does it.
+- **Resizing.** `thumbnail` resizes, crops and rotates the gain map along
+  with the image. `resize`, `extract_area` and `autorot` don't: they keep
+  the original gain map. After `resize` that only wastes bytes, but after a
+  crop the gain map no longer lines up.
+- **Creating from PQ/HLG with libultrahdr** (`uhdrsave` of an scRGB image):
+  - the base image is tone-mapped with a Reinhard curve that puts SDR white
+    at **50% linear**, so it's dark;
+  - the gain map always spans 1–49.26× (the PQ peak over 203 nits), and
+    `max_content_boost` is ignored;
+  - wide-gamut colours are clipped to BT.709.
+- **Gain map JPEG → PQ/HLG:** exact (ΔE ITP ≤ 0.27 losslessly), at the full
+  boost: S5 peaks at 709 nits, S8 at 1018.
+
+### What was run
+
+`gainmap` (`pwsh scripts/spike.ps1 gainmap`) writes `out/gm/`,
+`out/gainmap.md` and a section of `out/index.html`. S9 (an iPhone /
+ISO 21496-1-only file) is still missing, so only S5 (Lightroom: 3-channel
+gain map at full size, with offsets and gamma) and S8 (Pixel: 1-channel gain
+map at a quarter of the size) were tested.
+
+### Reading (S5, S8)
+
+| Sample | Gain map | Metadata | HDR peak (`UHDR2scRGB`) | Own gain application vs `UHDR2scRGB` |
+| --- | --- | --- | --- | --- |
+| S5 | 800×450, 3 bands | max boost 4.54/4.51/4.44, min 0.63–0.69, gamma 0.42–0.46, offsets 1/64, capacity 1–3.5 | 3.49× SDR white (709 nits) | ΔE ITP max 0.16, mean 0.01 |
+| S8 | 505×505, 1 band | max boost 5.36, min 1, gamma 1, offsets 0, capacity 1–5.36 | 5.01× (1018 nits) | ΔE ITP max 0.28, mean 0.05 |
+
+- **Headroom:** `UHDR2scRGB` has no option. It applies weight 1 (the full
+  `max_content_boost`), whatever the display. With the ISO 21496-1 weight
+  for a 2× display, the spike's own rendering peaks at 1.8× (S5, weight
+  0.55) and 1.95× (S8, weight 0.41). The core needs this for the preview
+  (Task 7) and for converting to PQ/HLG with a chosen headroom (an open
+  question in the brief).
+- `UHDR2scRGB` decodes the base through its ICC profile (both samples are
+  Display P3). It applies a 3-band gain in the base's gamut and a 1-band
+  gain in BT.709, which gives the same result when the offsets are 0. It
+  scales the gain map up to the image size with a linear kernel.
+
+### Resizing (S5, S8; `uhdrsave` Q 90; compared with the original's HDR resized the same way)
+
+| Method | Gain map in the result | HDR look, ΔE ITP mean (S5 / S8) |
+| --- | --- | --- |
+| No resize, saved again (baseline) | original | 2.6 / 0.5 |
+| `thumbnail_image` to 400 wide | resized with the image (S8 keeps scale factor 4: 89×89 for 400×400) | 4.2 / 4.6 |
+| `thumbnail_image`, `linear` | same | 4.2 / 4.3 |
+| `resize` | **the original, full size** (S5: 800×450 behind 400×225; `gainmap-scale-factor` reads 1) | 4.3 / 4.3 |
+| `resize`, then the gain map resized by hand and set as `gainmap` | resized | 4.2 / 4.5 |
+| `thumbnail_image` 300×300, crop centre | cropped with the image | 3.7 / 5.3 |
+| `resize` + `extract_area` | **the original, uncropped** | **11.7** (p99 89) / 4.9 |
+
+- Only `thumbnail` and `thumbnail_image` (in `thumbnail.c`) know about gain
+  maps. `resize`, `extract_area`, `autorot`, `rot` and the like keep the
+  original gain map:
+  - after a resize the look survives, because viewers stretch the gain map
+    over the image, but the file carries a gain map larger than the image;
+  - after a crop, the gain map no longer lines up (S5's p99 is 89). S8's
+    crop is almost the whole image, so it doesn't show there.
+- The extra error over the baseline (about 2 for S5, about 4 for S8) comes
+  from a few high-contrast edges. Kernels and the order of operations differ
+  between resizing the SDR base and gain map, and resizing the HDR image.
+  Whether it's visible is for Checkpoint 3.
+- **The core uses `thumbnail_image` for gain map JPEGs**, or resizes and
+  crops the gain map itself with the same geometry and sets it as
+  `gainmap` on a copy.
+
+### Creating a gain map JPEG from PQ/HLG with libultrahdr
+
+`uhdrsave` of an scRGB (or CICP PQ/HLG) image hands libultrahdr linear
+BT.709 half floats, with no SDR image. libultrahdr 2.0.2 then does
+everything itself (`jpegr.cpp`):
+
+- **Base image:** a global Reinhard curve on max(R, G, B) with headroom
+  10000/203 = 49.26, about `y / (1 + y)`. Measured on the ramp: source
+  0.5 / 1 / 2 / 4 / 8× SDR white → base 0.33 / **0.50** / 0.67 / 0.80 / 0.89.
+  SDR white ends up at half brightness, so the whole SDR picture is darker
+  than a normal SDR export.
+- **Gain map:** libultrahdr forces its fast one-pass method whenever it
+  tone-maps itself, and that method fixes `max_content_boost` at
+  49.26 (10000/203) and `min_content_boost` at 1, whatever the content.
+  The `max_content_boost` option only reaches the two-pass method, so it
+  has no effect. `peak_brightness` only changes `hdr-capacity-max`
+  (1000 nits → 4.93).
+  - Consequence: with capacity max 49.26, a display with 4× headroom
+    applies only log2(4)/log2(49.26) = 36% of the gain. Highlights are much
+    dimmer than intended unless `peak_brightness` is set to the content's
+    peak.
+- **Gamut:** BT.709 only. Display P3 and BT.2020 patches are clipped:
+  ΔE ITP mean 1.1 against the source clipped to BT.709, but 32 against the
+  unclipped source.
+- **Other options:**
+  - `gainmap_scale_factor` works (1: ramp mean 0.81, max 3.6; 2: mean 1.35,
+    max 35; 4: mean 1.9, max 51).
+  - The gain map is always 1 band.
+  - Q defaults to 75.
+- Real PQ sources (S3, S4) come out with ΔE ITP mean 6.3–7.0 (p99 23–25)
+  against their sources.
+- Re-encoding a gain map JPEG through scRGB (S5, S8 → `UHDR2scRGB` →
+  `uhdrsave`) goes through the same path (mean 3.1 / 3.9). The old gain map
+  fields left on the image make no difference.
+
+### Creating a gain map JPEG with our own base image and gain map
+
+`uhdrsave` of an SDR image that carries a `gainmap` image and the
+`gainmap-*` fields writes them as given; libultrahdr only packages them. The
+spike's prototype (`own_gainmap`):
+
+- **Base:** the source clipped to Display P3, sRGB transfer function,
+  8 bit, with S11's Display P3 profile. The clipping stands in for the tone
+  mapping that Task 7 will choose.
+- **Gain:** log2((HDR + 1/64) / (SDR + 1/64)), either per channel in
+  Display P3 (3 bands) or on luminance (1 band), full resolution, gamma 1,
+  min/max boost from the image, capacity max = max boost, `use_base_cg` 1,
+  Q 90.
+
+| Source | 3-band gain map: HDR vs source (clipped to P3) | 1-band gain map | SDR base vs source clipped to P3 |
+| --- | --- | --- | --- |
+| ramp | ΔE ITP max 3.2, mean 0.45 (max boost 9.86) | same | max 3.0, mean 0.49 |
+| patches | max 3.2, mean 0.72 (max boost 5.3/4.3/4.0) | **max 68, mean 10.2** | max 2.6, mean 0.46 |
+| S3 | max 66, p99 10.7, mean 2.4 (max boost 3.7) | p99 22, mean 3.7 | max 66, mean 2.4 |
+| S4 | max 62, p99 9.7, mean 2.3 | p99 22, mean 3.6 | max 62, mean 2.2 |
+
+- The metadata comes back exactly as written. The Display P3 profile stays
+  on the base, and the HDR rendition keeps P3 colours.
+- The HDR error is about the base image's own JPEG error. The gain map adds
+  almost nothing on top.
+- **A 1-band gain map can't restore colours whose SDR channels were
+  clipped:** the saturated patches shift in hue (mean 10). The core should
+  use a 3-band gain map, or a tone mapping that keeps hue in the base.
+- So the core has full control over the base image's look (Task 7), its
+  gamut (P3 instead of BT.709), the gain map's range (the content's real
+  peak instead of 49×) and `hdr-capacity-max`.
+
+### Gain map JPEG → PQ / HLG (S5, S8)
+
+`UHDR2scRGB` (full boost), then `scRGB2CICP` (BT.2020), lossless:
+
+| Output | S5 (peak 709 nits) | S8 (peak 1018 nits) |
+| --- | --- | --- |
+| AVIF 12 bit PQ / HLG | ΔE ITP max 0.23 / 0.23 | 0.25 / 0.27 (HLG clips 0.3% above 1000 nits) |
+| JPEG XL 16 bit PQ / HLG | 0.02 / 0.01 | 0.02 / 0.01 |
+| PNG 16 bit PQ | 0.02 | 0.02 |
+
+- The headroom used is the file's full `max_content_boost` (S8:
+  5.36 → 1018 nits), because `UHDR2scRGB` has no other option. Choosing a
+  different headroom (the brief's open question) needs our own gain
+  application.
+- No gain map fields end up in AVIF, JPEG XL or PNG files. Only `uhdrsave`
+  uses them.
+
+### Also found
+
+- **rs-vips changes images in place.** Operations like `resize` come from
+  libvips' operation cache, so two identical calls return the same image
+  object, and rs-vips' `set_*` and `remove` change that shared object for
+  every holder. The spike's first resize test did exactly that and showed a
+  gain map on an image that never had one. `copy()` is never cached
+  (`VIPS_OPERATION_NOCACHE`), so **the core changes metadata only on a fresh
+  `copy()`** (RV-2).
+- LV-9 (XMP lost) has a cause: `uhdrload` decodes the base JPEG block that
+  libultrahdr returns (`uhdr_dec_get_base_image`), and restores only EXIF
+  and ICC.
+
+### Checkpoint 3 (open)
+
+The "Gain map JPEGs" section of `out/index.html`. Check it in Chrome **with
+HDR on** (each gain map JPEG over its reference: S5/S8 original over
+libvips' PQ rendition; created files over the PQ source) and **with HDR off
+or on an SDR display** (the base image alone should look like a normal SDR
+picture). libultrahdr's own base images are expected to look dark; ours are
+expected to look normal but with clipped highlights, since there's no tone
+mapping yet.

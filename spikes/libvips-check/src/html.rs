@@ -97,6 +97,10 @@ just noticeable. <span class="ok">green</span> &lt; 2, <span class="warn">amber<
     if !orient_tsv.is_empty() {
         h.push_str("<a href=\"#orientation\">orientation</a>");
     }
+    let gm_tsv = std::fs::read_to_string(out.join("gainmap.tsv")).unwrap_or_default();
+    if !gm_tsv.is_empty() {
+        h.push_str("<a href=\"#gainmap\">gain maps</a>");
+    }
     h.push_str("</nav>");
 
     let labels: String = refs::patch_list()
@@ -188,6 +192,34 @@ just noticeable. <span class="ok">green</span> &lt; 2, <span class="warn">amber<
             );
         }
         h.push_str("</div>");
+    }
+    if !gm_tsv.is_empty() {
+        h.push_str(
+            "<h2 id=\"gainmap\">Gain map JPEGs</h2>\
+             <p>Check twice: on an HDR display (the gain map should brighten the highlights to look like \
+             the reference) and with HDR off or on an SDR display (the base image alone should look like a \
+             normal SDR picture). Each result (top) sits on its reference (bottom).</p>",
+        );
+        let mut section = "";
+        for line in gm_tsv.lines().skip(1) {
+            let f: Vec<&str> = line.split('\t').collect();
+            let g = |i: usize| f.get(i).copied().unwrap_or("");
+            if g(0) != section {
+                let _ = write!(h, "<h3>{}</h3>", esc(g(0)));
+                section = g(0);
+            }
+            let cls = if g(4).contains("ERROR") { "bad" } else { "muted" };
+            let _ = write!(
+                h,
+                "<div class=\"result\"><div class=\"meta\"><b>{}</b><span class=\"{cls}\">{}</span></div>\
+                 <div class=\"pair sample\"><img loading=\"lazy\" src=\"{}\" alt=\"result\">\
+                 <img loading=\"lazy\" src=\"{}\" alt=\"reference\"></div></div>",
+                esc(g(1)),
+                esc(g(4)),
+                esc(g(2)),
+                esc(g(3)),
+            );
+        }
     }
     h.push_str("</body></html>\n");
     let path = out.join("index.html");

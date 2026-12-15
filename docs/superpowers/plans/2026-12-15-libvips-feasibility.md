@@ -235,21 +235,21 @@ primaries combinations libvips gets right, and which need help from us.
 
 ## Task 5: Gain map JPEGs
 
-- [ ] **Read:** load S5, S8, S9 with `uhdrload`; get the HDR rendition with
+- [x] **Read:** load S5, S8, S9 with `uhdrload`; get the HDR rendition with
   `UHDR2scRGB`. At what headroom? Find which option sets it, and what the
   default is. Does the ISO 21496-1 file (S9) load as well as the Android
   one (S8)?
-- [ ] **Resize, keeping the gain map:** shrink a gain map JPEG with
+- [x] **Resize, keeping the gain map:** shrink a gain map JPEG with
   `thumbnail` and with `resize`, save with `uhdrsave`
   (`keep` including `Gainmap`), and check that the result still has a gain
   map of the right size, and the same look.
-- [ ] **Create from PQ/HLG:** save a PQ and an HLG reference (and S3, S4)
+- [x] **Create from PQ/HLG:** save a PQ and an HLG reference (and S3, S4)
   with `uhdrsave`. Find out how libultrahdr makes the SDR base image (its
   own tone mapping?), whether we can supply our own base image, and what
   `max_content_boost` and `gainmap_scale_factor` change.
-- [ ] **Gain map JPEG → PQ/HLG:** convert S5/S8 to AVIF and JPEG XL in PQ and
+- [x] **Gain map JPEG → PQ/HLG:** convert S5/S8 to AVIF and JPEG XL in PQ and
   HLG; note which headroom was used.
-- [ ] Add all results to `out/index.html`.
+- [x] Add all results to `out/index.html`.
 
 **Checkpoint 3:** the owner checks the gain map results in Chrome on an HDR
 display and on an SDR display (or with HDR off), since a gain map JPEG must

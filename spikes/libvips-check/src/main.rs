@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 use rs_vips::{Vips, VipsImage, bindings};
 
 mod colour;
+mod gainmap;
 mod html;
 mod icc;
 mod inspect;
@@ -52,6 +53,8 @@ enum Command {
         #[arg(long)]
         only: Option<String>,
     },
+    /// Gain map JPEGs: read, resize, create, convert to PQ/HLG
+    Gainmap,
     /// Write out/index.html from out/roundtrip.tsv and out/samples.tsv
     Html,
 }
@@ -75,6 +78,7 @@ fn main() -> Result<()> {
         Command::MakeRefs => refs::run(&out_dir()),
         Command::Roundtrip { only } => roundtrip::run(&out_dir(), &samples_dir(), only.as_deref()),
         Command::Samples { only } => samples::run(&out_dir(), &samples_dir(), only.as_deref()),
+        Command::Gainmap => gainmap::run(&out_dir(), &samples_dir()),
         Command::Html => html::run(&out_dir()),
     };
     Vips::shutdown();

@@ -40,7 +40,11 @@ The repro commands are PowerShell, with the libvips `bin` folder on `PATH`.
 | [LV-13](#lv-13-colour-metadata-survives-colour-conversion) | Limitation (docs) | `CICP2scRGB`, `scRGB2CICP`, savers | The source's ICC profile and CICP fields stay attached after conversion and end up in the output | Yes (docs, or remove them) |
 | [LV-14](#lv-14-jxlsave-doesnt-write-orientation-into-the-codestream) | Bug | `jxlsave` | EXIF orientation is copied, but the JPEG XL codestream orientation stays 1, so the image loads sideways | Yes |
 | [LV-15](#lv-15-jpegsave-flattens-alpha-onto-black-silently) | Limitation | `jpegsave` | Alpha is flattened onto black without a warning | Probably not |
+| [LV-16](#lv-16-uhdrsave-from-scrgb-uses-libultrahdrs-fixed-defaults) | Limitation (libultrahdr) | `uhdrsave` | From scRGB: dark Reinhard base, boost fixed at 49×, `max_content_boost` ignored, BT.709 only | Yes (docs; maybe expose SDR + HDR input) |
+| [LV-17](#lv-17-uhdr2scrgb-has-no-display-headroom) | Limitation | `UHDR2scRGB` | Always applies the full boost; no ISO 21496-1 weight for a display headroom | Maybe (feature request) |
+| [LV-18](#lv-18-only-thumbnail-updates-the-gain-map) | Limitation | `resize`, `extract_area`, `autorot`, … | Keep the original gain map; a crop misaligns it | Maybe (docs) |
 | [RV-1](#rv-1-rs-vips-links-only-libvips) | Bug | rs-vips 0.8.0 | Build script doesn't link glib/gobject on Windows | Yes (rs-vips) |
+| [RV-2](#rv-2-rs-vips-set-and-remove-change-shared-images) | Limitation | rs-vips 0.8.0 | `set_*`/`remove` change the image in place, which may be a shared, cached result | Maybe (docs) |
 
 ## LV-1: `jxlsave` bitdepth below 16 writes a dark image
 
@@ -258,6 +262,10 @@ vips jpegload samples/lr/sample.jpg a.v; vipsheader -a a.v | Select-String xmp  
 vips uhdrload samples/lr/sample.jpg b.v; vipsheader -a b.v | Select-String xmp   # nothing
 ```
 
+**Cause (Task 5):** `uhdrload` decodes the base image with `jpegload` from
+the JPEG block that libultrahdr returns (`uhdr_dec_get_base_image`), which
+has no XMP, and then restores only EXIF and ICC.
+
 **To check in Task 8:** whether `uhdrsave` writes XMP from the image, and
 whether libultrahdr's API makes the primary image's XMP available at all.
 
@@ -390,6 +398,85 @@ black icon on a transparent background, becomes an all-black square.
 **Workaround in the core:** flatten onto a background chosen by the output
 (white by default?) before saving JPEG, and tell the user.
 
+## LV-16: `uhdrsave` from scRGB uses libultrahdr's fixed defaults
+
+**Kind:** Limitation (libultrahdr 2.0.2 behaviour, reached through libvips).
+**Found in:** Task 5.
+
+`uhdrsave` of an scRGB image (or a CICP PQ/HLG one, which it converts to
+scRGB first) gives libultrahdr only the HDR image: linear BT.709 half floats
+(`UHDR_CG_BT_709`, `UHDR_CT_LINEAR`). libultrahdr then:
+
+- **tone-maps the base itself** (`globalTonemap`: Reinhard on max(R,G,B)
+  with headroom = 10000/203 for linear input), which puts SDR white at 50%
+  linear. Measured: source 1× SDR white → base 0.50; 4× → 0.80.
+- **forces the one-pass gain map** (`mEncPreset = UHDR_USAGE_REALTIME`,
+  "overriding the config option"), which fixes `max_content_boost` at
+  10000/203 = 49.26 and `min_content_boost` at 1, whatever the content.
+  The `max_content_boost` option (`uhdr_enc_set_min_max_content_boost`)
+  only reaches the two-pass method, so it has no effect.
+  - With `hdr-capacity-max` also at 49.26, a display with 4× headroom
+    applies only 36% of the gain. `peak_brightness` sets
+    `hdr-capacity-max` (1000 nits → 4.93) and is the only lever.
+- **clips to BT.709:** Display P3 / BT.2020 patches are off by ΔE ITP 32
+  against the source, 1.1 against the source clipped to BT.709.
+- writes a 1-band gain map only (`uhdr_enc_set_using_multi_channel_gainmap(0)`).
+
+libvips also ignores the return values of
+`uhdr_enc_set_gainmap_scale_factor`, `uhdr_enc_set_target_display_peak_brightness`
+and `uhdr_enc_set_min_max_content_boost`, so invalid values fail silently.
+
+Repro: `spike gainmap`, section "Create from PQ/HLG with libultrahdr"; or
+
+```powershell
+vips uhdrsave ramp.v ramp.jpg --max-content-boost 4
+vipsheader -f gainmap-max-content-boost ramp.jpg   # 49.26 49.26 49.26
+```
+
+**Possible requests:** document this; pass the image's gamut (not always
+BT.709); check the libultrahdr return codes; let callers hand libultrahdr
+both an SDR and an HDR image (its API supports that, and then uses the
+two-pass method with the content's real range).
+
+**Workaround in the core:** make the base image (our own tone mapping, in
+Display P3) and the gain map (3 bands, the content's real range) ourselves,
+and save through `uhdrsave`'s SDR + gain map path, which writes them as
+given (Task 5: ΔE ITP mean 0.45–0.72 on the references).
+
+## LV-17: `UHDR2scRGB` has no display headroom
+
+**Kind:** Limitation. **Found in:** Task 5.
+
+`UHDR2scRGB` always applies the full `max_content_boost` (ISO 21496-1
+weight 1), as if the display had at least `hdr-capacity-max` headroom.
+There is no option for the display's headroom, so libvips can't render a
+gain map JPEG for a 2× display, or convert it to PQ/HLG at a chosen
+headroom.
+
+**Workaround in the core:** apply the gain map ourselves; the spike's
+`apply_gain` matches `UHDR2scRGB` within ΔE ITP mean 0.01–0.05 at weight 1
+and takes any weight.
+
+## LV-18: Only `thumbnail` updates the gain map
+
+**Kind:** Limitation. **Found in:** Task 5.
+
+`thumbnail` / `thumbnail_image` resize, crop and rotate the gain map with
+the image (`thumbnail.c`). No other operation does: after `resize`,
+`extract_area`, `crop`, `autorot`, `rot`, `flip` or `embed`, the image keeps
+the original `gainmap-data`, and `uhdrsave` writes it unchanged.
+
+- After `resize`, the file carries a gain map larger than the image (S5:
+  800×450 behind 400×225), and `gainmap-scale-factor` reads 1. Viewers
+  stretch the gain map over the image, so it still looks right.
+- After a crop, the gain map no longer lines up: S5 cropped to 300×300 with
+  `extract_area` is off by ΔE ITP mean 11.7 (p99 89), against 3.7 with
+  `thumbnail_image … crop centre`.
+- After a rotation, it would be rotated wrongly (not tested).
+
+**Workaround in the core:** use `thumbnail_image` for gain map JPEGs, or
+apply the same geometry to the gain map and set it as `gainmap` on a copy.
+
 ## RV-1: rs-vips links only libvips
 
 **Kind:** Bug (rs-vips 0.8.0). **Found in:** Task 1.
@@ -406,3 +493,20 @@ rs-vips 0.8.0 also has no way to list an image's metadata fields
 the C API through `rs_vips::bindings` for that. Possible feature request.
 
 **Workaround in the core:** link glib and gobject in our own `build.rs`.
+
+## RV-2: rs-vips `set_*` and `remove` change shared images
+
+**Kind:** Limitation (rs-vips 0.8.0, libvips convention). **Found in:**
+Task 5.
+
+rs-vips' `set_int`, `set_image`, `set_blob_copy`, `remove` and the like call
+`vips_image_set_*` on the image itself. Results of operations such as
+`resize` come from libvips' operation cache, so two identical calls return
+the same `VipsImage`; setting metadata on one changes it for every holder.
+In the spike, `src.resize(s)` followed by `set_image("gainmap", …)` on the
+result also put that gain map on an earlier `src.resize(s)` result. libvips'
+convention is to call `vips_copy()` first, which is never cached
+(`VIPS_OPERATION_NOCACHE`); rs-vips doesn't do it for you, and its
+documentation doesn't say so.
+
+**Workaround in the core:** change metadata only on a fresh `copy()`.
