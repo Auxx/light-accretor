@@ -1,15 +1,17 @@
 # MVP
 
-> Status: **Approved** by the owner 2026-12-15; implementation not started
+> Status: **Approved** by the owner 2026-12-15; implementation in progress
+> (step 1)
 
 This document defines the **minimum viable product (MVP)**: the smallest
 release of Light Accretor that delivers the core promise of the
 [vision](vision.md) end to end. It decides what is built first. It does not
 change the vision: everything left out here is deferred, not dropped.
 
-The [requirements](../requirements/) will be the source of truth for
+The [requirements](../requirements/) are the source of truth for
 behaviour. This document names the requirement files the MVP needs and the
-points each must cover; none of them is written yet. It cites the
+points each must cover; the [implementation status](#implementation-status)
+says which are written. It cites the
 [architecture decisions](../architecture/decisions.md) (D-x.y) instead of
 repeating them.
 
@@ -378,7 +380,8 @@ it before that area is built. Steps 1–4 follow the brief's work order (§5).
 _(My call for the split.)_
 
 1. **PR checks** on both runners, with libvips fetched (Windows) or built
-   from the pinned sources (Linux), which the packages reuse later.
+   from the pinned sources (Linux), which the packages reuse later, and the
+   version check they run (REQ-REL-001 to REQ-REL-005).
 2. **Core with the CLI:** areas 1–4 (formats and colour, HDR conversions,
    sizing, metadata), starting from the spike's colour code and its
    reference tests (decisions, "Consequences for the architecture").
@@ -389,7 +392,8 @@ _(My call for the split.)_
 5. **Main window and preview** (areas 7, 8). Delivers: the whole MVP in
    development builds; the owner checks the preview on both platforms.
 6. **Packages** (area 9) and the release build.
-7. **Release tool and version check** (rest of area 10).
+7. **Release tool**: preparing and tagging a release (rest of area 10;
+   the version check moved to step 1).
 8. **Exit check** on the four installed packages.
 
 ## Implementation status
@@ -405,7 +409,7 @@ _(My call for the split.)_
 | 7. Preview | Not started | Waits for the rendering prototypes |
 | 8. Main window | Not started | |
 | 9. Packages | Not started | |
-| 10. CI and releases | Not started | |
+| 10. CI and releases | In progress | [REQ-REL](../requirements/releases.md) written. Done: PR checks on Windows and Linux (`checks.yml`) with the title check, fmt, Clippy, tests, the libvips smoke test, the version check and the pin check; libvips pinned in `third_party/libvips.toml`, fetched on Windows, built from source and cached on Linux (REQ-REL-001 to REQ-REL-005). The conversion tests (AC-REL-001.4) come with step 2. Not started: release build, release tool, tagging (REQ-REL-006 to REQ-REL-008) |
 
 ### Keeping it up to date
 
@@ -421,8 +425,9 @@ Update this section in the same change that implements any part of the MVP.
 - **Bundling libvips and its codecs on Linux.** Building libvips, libjxl,
   libheif with aom and libultrahdr from pinned sources for the AppImage, the
   Flatpak and CI is the largest piece of new build work (D-1.2). _Handling:_
-  do it in step 1, reuse the spike's `scripts/build-libvips-linux.sh`, and
-  keep the pins aligned with the Windows build.
+  done in step 1: `scripts/build-linux-deps.sh` builds every library from
+  `third_party/libvips.toml`, and the pin check keeps the Linux versions
+  equal to the Windows build's (REQ-REL-002, REQ-REL-003).
 - **libvips workarounds** (D-1.5) may change meaning when upstream fixes the
   LV issues. _Handling:_ libvips is pinned; the conversion tests on the
   samples run on every pull request, so an upgrade that breaks a workaround
@@ -444,8 +449,8 @@ Update this section in the same change that implements any part of the MVP.
   step 5 (vision, open questions).
 - **The gain map's resolution and filtering**: for REQ-HDR (D-2.6; brief
   §7).
-- **Pinned codec versions** for the Linux build and the packages: for
-  REQ-PKG (brief §7).
+- The pinned codec versions for the Linux build and the packages (brief
+  §7) are settled by REQ-REL-002: the Windows build's versions.
 - The brief's other open questions are settled by this document: kernels
   (mitchell only), the gain map JPEG headroom setting (deferred), HDR JPEG XL
   with custom primaries (converted to BT.2020, area 1), and the packaging

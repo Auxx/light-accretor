@@ -1,0 +1,125 @@
+# PR checks (REQ-REL-001): the pull request title, then the version check, the
+# pin check, formatting, Clippy and the tests on Windows and Linux, for every
+# pull request and every push to master.
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its superseded run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Pull request titles become the commits on master, which the changelog is
+  # made from, so they are plain sentences, not Conventional Commits
+  # (AC-REL-001.7). The title is read from the API rather than the event, so
+  # "Re-run failed jobs" after fixing the title checks the new one.
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Title is not a Conventional Commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          title=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title --jq .title)
+          echo "Title: $title"
+          if printf '%s' "$title" | grep -Eq '^[a-z]+(\([^)]*\))?!?: '; then
+            echo "::error::The pull request title uses the Conventional Commits style. Write a plain sentence for users, e.g. 'Full screen covers the whole screen again', then re-run the failed jobs."
+            exit 1
+          fi
+
+  windows:
+    # After the title check; on a push to master that check is skipped.
+    needs: pr-title
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # The official build pinned in third_party/libvips.toml (REQ-REL-004).
+      # The tests load its DLLs, and its JPEG XL module, from bin.
+      - name: Fetch libvips
+        run: |
+          ./scripts/fetch-libvips.ps1
+          "$PWD\third_party\libvips\windows-x86_64\bin" >> $env:GITHUB_PATH
+
+      # The toolchain pinned in rust-toolchain.toml installs on first use.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          # A libvips upgrade starts from a clean target/.
+          key: ${{ hashFiles('third_party/libvips.toml') }}
+
+      # Every file that carries the version agrees with Cargo.toml
+      # (REQ-REL-005); xtask needs no libvips, so it fails fast.
+      - name: Version check
+        run: cargo xtask check-version
+
+      # The Linux libraries are at the Windows build's versions (AC-REL-002.2).
+      - name: Pin check
+        run: cargo xtask check-pins
+
+      - name: cargo fmt --check
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
+
+  linux:
+    needs: pr-title
+    if: ${{ !failure() && !cancelled() }}
+    # The prefix in the cache is built for this image (REQ-REL-003).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Pinned libvips
+        uses: ./.github/actions/linux-libvips
+
+      # The toolchain pinned in rust-toolchain.toml installs on first use.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          # A new prefix starts from a clean target/ (AC-REL-003.3).
+          key: ${{ hashFiles('third_party/libvips.toml', 'scripts/build-linux-deps.sh') }}
+
+      - name: Version check
+        run: cargo xtask check-version
+
+      - name: Pin check
+        run: cargo xtask check-pins
+
+      - name: cargo fmt --check
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      # The test binaries find libvips and the pinned libraries through their
+      # rpath, from the prefix and not from the system (AC-REL-003.4). Cargo
+      # names the test executables (they are already built).
+      - name: Check the tests load the pinned libraries
+        run: |
+          cargo test --workspace --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "libvips_smoke") | .executable' \
+            | xargs sh scripts/check-linux-libs.sh

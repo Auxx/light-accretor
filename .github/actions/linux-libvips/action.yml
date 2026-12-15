@@ -1,0 +1,55 @@
+# libvips and its libraries on the Linux runner (REQ-REL-003): installs the
+# Ubuntu packages scripts/build-linux-deps.sh needs, restores the built
+# prefix from the Actions cache or builds it from the pins in
+# third_party/libvips.toml, and points the build at it (LIBVIPS_DIR). Needs
+# the repository checked out.
+name: Pinned libvips
+description: Restores or builds the pinned libvips prefix.
+
+outputs:
+  prefix:
+    description: The prefix folder (also in LIBVIPS_DIR).
+    value: ${{ steps.prefix.outputs.prefix }}
+
+runs:
+  using: composite
+  steps:
+    # glib, expat and zlib for libvips at run time, the build tools for a
+    # cache miss.
+    - name: Install the build packages
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q $(sh scripts/build-linux-deps.sh --list-packages)
+
+    # The libraries carry the prefix as their rpath, so it must be at the
+    # same path in every run that restores it.
+    - name: Prefix folder
+      id: prefix
+      shell: bash
+      run: echo "prefix=$HOME/light-accretor-libvips" >> "$GITHUB_OUTPUT"
+
+    # Keyed on the runner image, the pins and the build script
+    # (AC-REL-003.3). A pull request can restore what a run on master saved.
+    - name: Restore the prefix
+      id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.prefix.outputs.prefix }}
+        key: libvips-ubuntu24.04-${{ hashFiles('third_party/libvips.toml', 'scripts/build-linux-deps.sh') }}
+
+    - name: Build the prefix
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: sh scripts/build-linux-deps.sh "${{ steps.prefix.outputs.prefix }}"
+
+    - name: Save the prefix
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ steps.prefix.outputs.prefix }}
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+
+    - name: Use the prefix
+      shell: bash
+      run: echo "LIBVIPS_DIR=${{ steps.prefix.outputs.prefix }}" >> "$GITHUB_ENV"
