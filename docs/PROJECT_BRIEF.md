@@ -5,8 +5,8 @@ Working notes for a cross-platform (Windows + Linux) desktop application for
 built on **libvips** with a **Rust + Qt Quick** front end.
 
 > Status: brainstorming / pre-prototype. Items marked **[verify]** are
-> assumptions that need to be confirmed early. Once the vision, decisions and
-> prototype reports exist, they win over this brief.
+> assumptions that need to be confirmed early. Once the vision, the MVP,
+> decisions and prototype reports exist, they win over this brief.
 
 ---
 
@@ -222,17 +222,23 @@ Settled by the libvips feasibility check (2026-12-15):
   decision, D-2.7).
 - **Default resize kernel for HDR:** mitchell (owner decision, D-2.4).
 
+Settled by the [MVP](product/mvp.md) (2026-12-15):
+
+- **Headroom setting for gain map JPEG → PQ/HLG:** not in the MVP; the
+  file's full boost only (owner decision).
+- **Resampling kernels:** mitchell only in the MVP; a kernel choice is
+  deferred (owner decision).
+- **HDR JPEG XL with custom primaries:** left out; an HDR result of a source
+  with primaries other than Display P3 or BT.2020 is converted to BT.2020
+  (MVP, area 1, _my call_).
+- **Packaging formats:** an NSIS installer and an MSIX package on Windows,
+  an AppImage and a Flatpak on Linux, as in Kinoteka (owner decision).
+
 Still open:
 
-- Whether gain map JPEG → PQ/HLG outputs get a headroom setting (for the
-  requirements).
-- Which resampling kernels to offer besides mitchell.
-- HDR JPEG XL with custom primaries: libvips can't write a structured
-  custom colour encoding (LV-5), so the core needs its own way, or leaves
-  it out.
-- The gain map's resolution and filtering when the core makes one (D-2.6).
-- Packaging formats (Windows installer, Flatpak/AppImage), and the pinned
-  versions of the bundled codec libraries.
+- The gain map's resolution and filtering when the core makes one (D-2.6),
+  for REQ-HDR.
+- The pinned versions of the bundled codec libraries, for REQ-PKG.
 - The libvips issues (LV-1 to LV-23): analyse and report upstream.
 
 ---
