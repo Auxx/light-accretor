@@ -33,7 +33,7 @@ The repro commands are PowerShell, with the libvips `bin` folder on `PATH`.
 | [LV-6](#lv-6-scrgb2cicp-clips-after-the-hlg-inverse-ootf) | Limitation | `scRGB2CICP` | Out-of-gamut colours change brightness in HLG | Probably not |
 | [LV-7](#lv-7-built-in-p3-profile-is-the-compact-sp3c) | Limitation | `profile_load` | Built-in `p3` profile differs slightly from Display P3 | Probably not |
 | [LV-8](#lv-8-avif-from-scrgb2cicp-is-encoded-as-rgb) | Limitation | `scRGB2CICP` + `heifsave` | Lossy AVIF is coded as RGB 4:4:4, not YCbCr | Maybe (docs) |
-| [LV-9](#lv-9-uhdrload-drops-xmp) | Bug | `uhdrload` | Gain map JPEGs load without their XMP | Yes, after Task 8 |
+| [LV-9](#lv-9-uhdrload-drops-xmp) | Bug | `uhdrload` | Gain map JPEGs load without their XMP (and `uhdrsave` doesn't write it: LV-21) | Yes |
 | [LV-10](#lv-10-hdr-signalled-only-by-an-icc-cicp-tag-is-ignored) | Limitation | `pngload`, ICC | A `cicp` tag inside an ICC profile isn't read | Maybe (feature request) |
 | [LV-11](#lv-11-jxlload-doesnt-expose-the-intensity-target) | Limitation | `jxlload`, `jxlsave` | JPEG XL intensity target not exposed on load, and not set from CLLI on save | Maybe |
 | [LV-12](#lv-12-hevc-heif-opens-and-fails-only-on-decode) | Limitation | `heifload` | HEVC HEIF without a decoder opens fine and fails only on decode, with one warning per tile | Maybe |
@@ -44,6 +44,9 @@ The repro commands are PowerShell, with the libvips `bin` folder on `PATH`.
 | [LV-17](#lv-17-uhdr2scrgb-has-no-display-headroom) | Limitation | `UHDR2scRGB` | Always applies the full boost; no ISO 21496-1 weight for a display headroom | Maybe (feature request) |
 | [LV-18](#lv-18-only-thumbnail-updates-the-gain-map) | Limitation | `resize`, `extract_area`, `autorot`, … | Keep the original gain map; a crop misaligns it | Maybe (docs) |
 | [LV-19](#lv-19-thumbnail-isnt-hdr-safe) | Limitation | `thumbnail` | scRGB input comes back as 8-bit sRGB; float CICP input breaks in linear mode; CICP 2/2 isn't linearised | Maybe (docs; float depth is a bug) |
+| [LV-20](#lv-20-jpegsave-turns-hdr-images-into-gain-map-jpegs) | Limitation (docs) | `jpegsave` | scRGB, CICP PQ/HLG or gain map images are passed to `uhdrsave` | Maybe (docs) |
+| [LV-21](#lv-21-uhdrsave-drops-xmp-and-fails-without-keep-gainmap) | Bug | `uhdrsave` | Never writes XMP; fails when `keep` excludes `Gainmap` | Yes |
+| [LV-22](#lv-22-dpi-only-through-exif) | Limitation | `jpegsave`, `webpload`, `heifload` | No JFIF density; WebP/AVIF loaders ignore EXIF resolution; stale Photoshop resolution kept | Maybe |
 | [RV-1](#rv-1-rs-vips-links-only-libvips) | Bug | rs-vips 0.8.0 | Build script doesn't link glib/gobject on Windows | Yes (rs-vips) |
 | [RV-2](#rv-2-rs-vips-set-and-remove-change-shared-images) | Limitation | rs-vips 0.8.0 | `set_*`/`remove` change the image in place, which may be a shared, cached result | Maybe (docs) |
 
@@ -267,8 +270,8 @@ vips uhdrload samples/lr/sample.jpg b.v; vipsheader -a b.v | Select-String xmp  
 the JPEG block that libultrahdr returns (`uhdr_dec_get_base_image`), which
 has no XMP, and then restores only EXIF and ICC.
 
-**To check in Task 8:** whether `uhdrsave` writes XMP from the image, and
-whether libultrahdr's API makes the primary image's XMP available at all.
+**Task 8:** `uhdrsave` doesn't write XMP either (LV-21), so a gain map
+JPEG → gain map JPEG conversion loses it on both sides.
 
 **Workaround in the core:** read XMP with `jpegload` (or our own parser)
 and attach it to the image.
@@ -508,6 +511,63 @@ Repro: `spike resize`, section "`thumbnail_image` vs `resize`".
 **Workaround in the core:** resize decoded scRGB with `resize`
 (+ `extract_area` / `smartcrop`) after `autorot`. Use `thumbnail` only
 for gain map JPEGs, where it handles the gain map (LV-18).
+
+## LV-20: `jpegsave` turns HDR images into gain map JPEGs
+
+**Kind:** Limitation (by design, worth documenting). **Found in:** Task 8.
+
+`jpegsave` passes the image to `uhdrsave` when it has a `gainmap` or
+`gainmap-data` field, is `scRGB`, or is CICP with PQ/HLG (`jpegsave.c`).
+So "save this HDR image as JPEG" gives a libultrahdr gain map JPEG, with
+LV-16's dark base image and fixed boost, the libultrahdr ICC profile
+("Display P3 Gamut with sRGB Transfer") even with `keep: none`, and no XMP
+(LV-21). Seen with S7 (16-bit PQ PNG) → `jpegsave`.
+
+**Workaround in the core:** for an SDR JPEG output, tone-map, convert to
+8-bit sRGB (or P3) and remove the gain map and CICP fields before
+`jpegsave`; for a gain map JPEG output, call `uhdrsave` with our own base
+image and gain map (Task 5).
+
+## LV-21: `uhdrsave` drops XMP and fails without `keep: Gainmap`
+
+**Kind:** Bug. **Found in:** Task 8.
+
+- `uhdrsave` never writes XMP, even when the image has `xmp-data` and
+  `keep` includes `Xmp`: libultrahdr's encoder only takes EXIF
+  (`uhdr_enc_set_exif_data`), and the base JPEG's own APP1 XMP doesn't
+  survive the re-assembly.
+- With a `keep` that leaves out `Gainmap` (including `keep: none`), the
+  gain map fields are removed before `uhdrsave` reads them, and the save
+  fails: `vips_image_get: field "gainmap-max-content-boost" not found`.
+
+Repro (`spike metadata`, "Gain map JPEG"):
+
+```powershell
+vips uhdrsave samples/lr/sample.jpg out.jpg --keep none   # fails
+```
+
+**To discuss upstream:** write XMP (merged with libultrahdr's `hdrgm` XMP),
+and either always keep the gain map in `uhdrsave` or fall back to a plain
+JPEG.
+
+**Workaround in the core:** keep `Gainmap` and remove unwanted fields one
+by one; add XMP to the finished file ourselves if the requirements want it.
+
+## LV-22: DPI only through EXIF
+
+**Kind:** Limitation. **Found in:** Task 8.
+
+- `jpegsave` writes no JFIF APP0 header, so a JPEG's DPI lives only in
+  EXIF; with `keep: none` it has none (readers then assume 72).
+- `webpload` and `heifload` don't apply the EXIF resolution to `xres` /
+  `yres` (they read back 25.4 DPI, libvips' default), while `jpegload`,
+  `pngload` and `jxlload` do.
+- `keep: all` on JPEG copies the source's Photoshop APP13 block, whose
+  resolution can contradict the new EXIF resolution (S6: 240 vs 300 DPI).
+
+**Workaround in the core:** keep a minimal EXIF (resolution only) for
+outputs with a DPI setting (Task 8 shows it works in every format); drop
+`iptc-data` unless IPTC is wanted.
 
 ## RV-1: rs-vips links only libvips
 

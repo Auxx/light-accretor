@@ -1,7 +1,7 @@
 # libvips Feasibility Report
 
-> Status: **In progress.** Tasks 1–7 done (2026-12-15); Checkpoints 2, 3
-> and 4 (the owner's look in Chrome) are open. Plan:
+> Status: **In progress.** Tasks 1–8 done (2026-12-15); Checkpoint 4 decided;
+> Checkpoints 2 and 3 (the owner's look in Chrome) are open. Plan:
 > [`2026-12-15-libvips-feasibility.md`](../superpowers/plans/2026-12-15-libvips-feasibility.md).
 
 This report answers the questions in the plan, one section per task, with
@@ -946,7 +946,14 @@ The source's **peak brightness**, which sets where the curve puts white:
 - For gain map JPEG outputs, the same peak sets `max_content_boost` and
   `hdr-capacity-max` (Task 5).
 
-### Checkpoint 4 (open)
+### Checkpoint 4
+
+**Owner decision (2026-12-15):** the knee curve at 0.75 looks best. The
+knee position becomes a setting the photographer can adjust (an output
+setting in the UI), so the SDR rendering follows their intent; 0.75 is the
+default.
+
+What was shown:
 
 The "Tone mapping" section of `out/index.html` shows, for the ramp, the
 patches, S3, S4, S7 and S13:
@@ -962,3 +969,131 @@ patches, S3, S4, S7 and S13:
 The owner compares them with HDR off (or on an SDR display) and picks a
 direction: the knee position, or BT.2390, or something else. This replaces
 the brief's open question "tone mapping method".
+
+## Task 8: Metadata and DPI
+
+**Answer:** `keep` works as documented and the same way in every format,
+with two format limits: IPTC is written only by JPEG, and JPEG XL keeps
+its ICC profile inside the codestream. The core gets fine control by
+**removing individual metadata fields** before saving: libvips rebuilds
+EXIF from the `exif-ifdN-*` fields, so GPS can be removed while the rest
+of EXIF stays, and EXIF can be cut down to just the resolution.
+
+Several things need the core's care:
+
+- **Orientation:** without EXIF, JPEG, PNG and WebP come out sideways.
+  JPEG XL is always sideways (LV-14). → `autorot` before saving.
+- **DPI:** JPEG, WebP, AVIF and JPEG XL store DPI only in EXIF. libvips'
+  JPEG writer writes no JFIF header, and the WebP and AVIF loaders don't
+  read the EXIF resolution back (LV-22).
+- **`jpegsave` of an HDR image** (scRGB, CICP PQ/HLG, or anything with gain
+  map fields) is routed to `uhdrsave` and becomes a libultrahdr gain map
+  JPEG (LV-20).
+- **Gain map JPEGs lose XMP** on load and on save, and `uhdrsave` fails if
+  `keep` excludes the gain map (LV-9, LV-21).
+
+`metadata` (`pwsh scripts/spike.ps1 metadata`) writes `out/md/` and
+`out/metadata.md`. Everything is checked with exiftool 13.54.
+
+### `keep` (what's in the file)
+
+Sources:
+
+- S10 rotated, a quarter size: EXIF with 10 GPS tags and orientation 6,
+  XMP, ICC sRGB.
+- S6 with IPTC: S6 plus IPTC keywords and a by-line, added with exiftool.
+  S6 itself has a Photoshop APP13 block but no IPTC records.
+- S7: HDR PNG with EXIF, XMP, ICC and cICP.
+
+| keep | JPEG | PNG | WebP | AVIF | JPEG XL |
+| --- | --- | --- | --- | --- | --- |
+| none | nothing | nothing | nothing | nothing | nothing |
+| exif | EXIF (incl. GPS, orientation) | EXIF (`eXIf`) | EXIF | EXIF | EXIF |
+| xmp | XMP | XMP | XMP | XMP | XMP |
+| iptc | IPTC + Photoshop APP13 | **nothing** | **nothing** | **nothing** | **nothing** |
+| icc | ICC | ICC | ICC | ICC | (in the codestream; exiftool can't see it, `jxlinfo` can) |
+| other | nothing | nothing (S7's PNG text chunks aren't kept) | nothing | nothing | nothing |
+| all | all of the above | EXIF, XMP, ICC | EXIF, XMP, ICC | EXIF, XMP, ICC | EXIF, XMP |
+
+- The counts match the source exactly: for example, S10 has 74 EXIF tags
+  (10 of them GPS) before and after.
+- **IPTC exists only in JPEG.** Other formats drop it, even with
+  `keep: all`. Photographers' captions, keywords and copyright usually also
+  live in XMP (IPTC Core), which every format keeps.
+- PNG text chunks (S7's "Software: HDRFrame") are **not** kept, even with
+  `keep: all`. Not important for Light Accretor.
+- **S7 saved as JPEG is a gain map JPEG.** `jpegsave` passes scRGB images,
+  CICP PQ/HLG images and images with gain map fields to `uhdrsave`
+  (`jpegsave.c`). It writes ICC "Display P3 Gamut with sRGB Transfer"
+  (libultrahdr's) even with `keep: none`, and drops XMP (LV-20).
+
+### DPI
+
+S6 (240 DPI in the file) with `xres`/`yres` set to 300 DPI on a copy:
+
+| Format | `keep: all` | `keep: none` | libvips reads back (all / none) |
+| --- | --- | --- | --- |
+| JPEG | EXIF 300 DPI, plus the source's **stale Photoshop APP13 240 DPI** | **nothing** (no JFIF header at all) | 300 / 72 |
+| PNG | `pHYs` 11811 px/m (300 DPI) + EXIF 300 | `pHYs` 300 DPI | 300 / 300 |
+| WebP | EXIF 300 DPI | nothing | **25.4** / 25.4 |
+| AVIF | EXIF 300 DPI | nothing | **25.4** / 25.4 |
+| JPEG XL | EXIF 300 DPI | nothing | 300 / 25.4 |
+
+- libvips writes DPI into EXIF from `xres`/`yres` when it writes EXIF.
+- PNG's `pHYs` is written whatever `keep` says. The other formats have no
+  DPI field of their own, and libvips' JPEG writer doesn't write JFIF
+  density. **So a JPEG, WebP, AVIF or JPEG XL with DPI needs EXIF.**
+- libvips' WebP and AVIF loaders don't read the EXIF resolution back (the
+  JPEG and JPEG XL loaders do). That only matters for reading.
+- `keep: all` on JPEG also copies the source's Photoshop APP13 block, whose
+  resolution (240) then contradicts the EXIF (300). The core should drop
+  `iptc-data` unless the output keeps IPTC, or rewrite it.
+- **EXIF with only the resolution works.** Remove every `exif-ifd*` field
+  except IFD0 `XResolution`, `YResolution` and `ResolutionUnit` (and
+  `jpeg-thumbnail-data`), then save with `keep: exif`. Every format gets a
+  6-tag EXIF block (resolution plus orientation), and JPEG, PNG and JPEG XL
+  read back 300 DPI. That's how a print output can carry DPI with all other
+  metadata stripped.
+
+### Removing GPS, keeping the rest of EXIF
+
+Removing the `exif-ifd3-*` fields (the GPS IFD: 10 fields in S10) from a
+copy and saving with `keep: all` leaves **EXIF 64 tags, GPS 0** in every
+format, with orientation, XMP and ICC unchanged. libvips' EXIF writer drops
+any tag whose field has been removed from the image (`exif.c`). The same
+works for any other EXIF tag (camera serial number, owner name, …). It also
+works for the embedded thumbnail: remove `jpeg-thumbnail-data`.
+
+### Orientation when EXIF isn't kept
+
+S10 rotated (orientation 6), reloaded with libvips and `autorot`:
+
+| keep | JPEG | PNG | WebP | AVIF | JPEG XL |
+| --- | --- | --- | --- | --- | --- |
+| none, xmp | **sideways** | **sideways** | **sideways** | upright (`irot`) | **sideways** |
+| exif, all | upright | upright | upright | upright | **sideways** (LV-14) |
+
+AVIF is always right because `heifsave` turns orientation into an `irot`
+box, which isn't metadata. **The core applies `autorot` before saving** and
+writes orientation 1, so dropping EXIF is always safe.
+
+### Gain map JPEGs (`uhdrsave`)
+
+| Input | keep | In the file |
+| --- | --- | --- |
+| S5 via `uhdrload` (no XMP: LV-9) | all | EXIF, ICC "Display P3", gain map |
+| S5 with the XMP from `jpegload` attached by hand | all | EXIF, ICC, gain map: **no XMP** |
+| the same | none | **error**: "field gainmap-max-content-boost not found" |
+| the same | all but `Gainmap` | **error**, the same |
+
+- `uhdrsave` never writes XMP: libultrahdr's encoder takes only EXIF
+  (`uhdr_enc_set_exif_data`). So a gain map JPEG output always loses XMP,
+  and with it the photographer's captions and copyright in XMP.
+- `keep` without `Gainmap` removes the gain map fields before `uhdrsave`
+  reads them, so it fails instead of writing a plain JPEG. To strip
+  metadata from a gain map JPEG, keep `Gainmap` and remove the unwanted
+  fields one by one.
+- To keep XMP in gain map JPEGs, the core would have to add it to the
+  finished file itself: insert an APP1 XMP segment, merged with the
+  `hdrgm` XMP that libultrahdr writes. That's for the requirements to
+  decide.

@@ -296,14 +296,14 @@ HDR sources and libultrahdr's base images, and picks a direction.
 
 ## Task 8: Metadata and DPI
 
-- [ ] For each output format, save with `keep` set to each of: none, EXIF
+- [x] For each output format, save with `keep` set to each of: none, EXIF
   only, XMP only, ICC only, all. Check with `exiftool` what actually ends up
   in the file.
-- [ ] Set `xres`/`yres` (DPI) and check what each format writes: PNG
+- [x] Set `xres`/`yres` (DPI) and check what each format writes: PNG
   `pHYs`, JPEG JFIF/EXIF, WebP, AVIF and JPEG XL (EXIF only?).
-- [ ] Check that stripping EXIF also handles orientation (the image must be
+- [x] Check that stripping EXIF also handles orientation (the image must be
   rotated first, or it will show sideways).
-- [ ] Check that a GPS location can be removed while other EXIF is kept, or
+- [x] Check that a GPS location can be removed while other EXIF is kept, or
   record that libvips can't do it.
 
 ---

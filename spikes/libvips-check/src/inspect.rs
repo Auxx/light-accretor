@@ -142,6 +142,11 @@ impl Image {
     }
 }
 
+/// All metadata field names libvips sets when loading a file.
+pub(crate) fn field_names(path: &str) -> Result<Vec<String>> {
+    Ok(Image::open(path)?.fields())
+}
+
 /// One row of the summary table.
 struct Row {
     file: String,
