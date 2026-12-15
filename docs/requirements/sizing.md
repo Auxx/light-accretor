@@ -1,6 +1,6 @@
 # Sizing
 
-> Status: **Draft**, for the owner's review (step 2, part 1a)
+> Status: **Approved** (owner, 2026-12-15)
 
 This file covers how an output's size is applied to a source image: the
 **fit** setting, how the result's size is worked out, the crop anchor, and

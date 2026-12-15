@@ -1,6 +1,6 @@
 # CLI
 
-> Status: **Draft**, for the owner's review (step 2, parts 1a and 1b)
+> Status: **Approved** (owner, 2026-12-15)
 
 This file covers the command-line tool that runs the core without a UI. It
 is a **test tool, not a product** (vision, "not now"; MVP, target users): it

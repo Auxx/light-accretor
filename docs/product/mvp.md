@@ -400,10 +400,10 @@ _(My call for the split.)_
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| 1. Formats and colour | In progress | [REQ-FMT](../requirements/formats.md) drafted, in review; the CLI that checks it in [REQ-CLI](../requirements/cli.md). Feasibility shown by the spike (`spikes/libvips-check`); workarounds in D-1.5 |
-| 2. HDR conversions | In progress | [REQ-HDR](../requirements/hdr.md) drafted, in review; the gain map's resolution settled (full, measured with the spike's `gainmap-res`). Spike's `colour.rs`, `gainmap.rs`, `tonemap.rs` are the starting point |
-| 3. Sizing | In progress | [REQ-SIZE](../requirements/sizing.md) drafted, in review. Fits checked in the spike (report, Task 6) |
-| 4. Metadata | In progress | [REQ-META](../requirements/metadata.md) drafted, in review. Field removal checked in the spike (report, Task 8) |
+| 1. Formats and colour | In progress | [REQ-FMT](../requirements/formats.md) written; the CLI that checks it in [REQ-CLI](../requirements/cli.md). Feasibility shown by the spike (`spikes/libvips-check`); workarounds in D-1.5 |
+| 2. HDR conversions | In progress | [REQ-HDR](../requirements/hdr.md) written; the gain map's resolution settled (full, measured with the spike's `gainmap-res`). Spike's `colour.rs`, `gainmap.rs`, `tonemap.rs` are the starting point |
+| 3. Sizing | In progress | [REQ-SIZE](../requirements/sizing.md) written. Fits checked in the spike (report, Task 6) |
+| 4. Metadata | In progress | [REQ-META](../requirements/metadata.md) written. Field removal checked in the spike (report, Task 8) |
 | 5. Profiles | Not started | |
 | 6. Batches and results | Not started | |
 | 7. Preview | Not started | Waits for the rendering prototypes |

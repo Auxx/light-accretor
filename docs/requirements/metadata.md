@@ -1,6 +1,6 @@
 # Metadata
 
-> Status: **Draft**, for the owner's review (step 2, part 1a)
+> Status: **Approved** (owner, 2026-12-15)
 
 This file covers which metadata a result carries: the **metadata** setting
 and its three presets, orientation, **DPI**, embedded thumbnails and other

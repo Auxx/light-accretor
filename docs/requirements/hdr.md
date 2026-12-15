@@ -1,6 +1,6 @@
 # HDR conversions
 
-> Status: **Draft**, for the owner's review (step 2, part 1b)
+> Status: **Approved** (owner, 2026-12-15)
 
 This file covers what happens to the dynamic range of a source image: the
 **HDR handling** setting, PQ ↔ HLG, **tone mapping** (HDR → SDR), making a

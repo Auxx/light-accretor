@@ -1,6 +1,6 @@
 # Formats and colour
 
-> Status: **Draft**, for the owner's review (step 2, part 1a)
+> Status: **Approved** (owner, 2026-12-15)
 
 This file covers reading and writing the supported formats: which files the
 core accepts, how it recognises and decodes their colour, how it tags the
