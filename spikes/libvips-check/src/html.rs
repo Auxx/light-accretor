@@ -70,6 +70,8 @@ nav a { color: var(--fg); margin-right: 12px; }
 figure { margin: 0; font-size: 12px; }
 img.orient { display: block; max-width: 100%; max-height: 240px; }
 img.kernel { display: block; width: 231px; image-rendering: pixelated; }
+.grid.tm { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); }
+.grid.tm img { display: block; width: 100%; }
 </style></head><body>
 <h1>libvips 8.19.0 round trips</h1>
 <p>Open in Chrome on Windows with HDR on. Each result (top) sits on the reference
@@ -104,6 +106,10 @@ just noticeable. <span class="ok">green</span> &lt; 2, <span class="warn">amber<
     }
     if out.join("rs/highlights-lanczos3.png").exists() {
         h.push_str("<a href=\"#kernels\">resize kernels</a>");
+    }
+    let tm_tsv = std::fs::read_to_string(out.join("tonemap.tsv")).unwrap_or_default();
+    if !tm_tsv.is_empty() {
+        h.push_str("<a href=\"#tonemap\">tone mapping</a>");
     }
     h.push_str("</nav>");
 
@@ -242,6 +248,38 @@ just noticeable. <span class="ok">green</span> &lt; 2, <span class="warn">amber<
             );
         }
         h.push_str("</div>");
+    }
+    if !tm_tsv.is_empty() {
+        h.push_str(
+            "<h2 id=\"tonemap\">Tone mapping (HDR → SDR)</h2>\
+             <p>Check with HDR off or on an SDR display: which SDR version looks most like a good SDR \
+             rendering of the HDR source (shown last, as PQ, for a look with HDR on)? All curves work on \
+             max(R,G,B), keeping hue; colours outside sRGB are clipped.</p>",
+        );
+        let mut source = "";
+        for line in tm_tsv.lines().skip(1) {
+            let f: Vec<&str> = line.split('\t').collect();
+            let g = |i: usize| f.get(i).copied().unwrap_or("");
+            if g(0) != source {
+                if !source.is_empty() {
+                    h.push_str("</div>");
+                }
+                let _ = write!(h, "<h3>{}</h3><div class=\"grid tm\">", esc(g(0)));
+                source = g(0);
+            }
+            let _ = write!(
+                h,
+                "<figure><img loading=\"lazy\" src=\"{}\" alt=\"{}\"><figcaption><b>{}</b><br>\
+                 <span class=\"muted\">{}</span></figcaption></figure>",
+                esc(g(2)),
+                esc(g(1)),
+                esc(g(1)),
+                esc(g(3))
+            );
+        }
+        if !source.is_empty() {
+            h.push_str("</div>");
+        }
     }
     h.push_str("</body></html>\n");
     let path = out.join("index.html");

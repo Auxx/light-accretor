@@ -17,6 +17,7 @@ mod refs;
 mod resizing;
 mod roundtrip;
 mod samples;
+mod tonemap;
 
 #[derive(Parser)]
 #[command(about = "libvips feasibility checks for Light Accretor")]
@@ -58,6 +59,8 @@ enum Command {
     Gainmap,
     /// Resizing HDR images: kernels, thumbnail vs resize, fits
     Resize,
+    /// HDR → SDR tone mapping: libvips, libultrahdr, BT.2390 prototype
+    Tonemap,
     /// Write out/index.html from out/roundtrip.tsv and out/samples.tsv
     Html,
 }
@@ -83,6 +86,7 @@ fn main() -> Result<()> {
         Command::Samples { only } => samples::run(&out_dir(), &samples_dir(), only.as_deref()),
         Command::Gainmap => gainmap::run(&out_dir(), &samples_dir()),
         Command::Resize => resizing::run(&out_dir(), &samples_dir()),
+        Command::Tonemap => tonemap::run(&out_dir(), &samples_dir()),
         Command::Html => html::run(&out_dir()),
     };
     Vips::shutdown();

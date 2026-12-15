@@ -1,7 +1,7 @@
 # libvips Feasibility Report
 
-> Status: **In progress.** Tasks 1–6 done (2026-12-15); Checkpoints 2 and 3
-> (the owner's look in Chrome) are open. Plan:
+> Status: **In progress.** Tasks 1–7 done (2026-12-15); Checkpoints 2, 3
+> and 4 (the owner's look in Chrome) are open. Plan:
 > [`2026-12-15-libvips-feasibility.md`](../superpowers/plans/2026-12-15-libvips-feasibility.md).
 
 This report answers the questions in the plan, one section per task, with
@@ -838,9 +838,127 @@ next to the same fits with `thumbnail_image` and `size: down`:
   plain path has to `autorot` first, as the core will.
 - `smartcrop` with `attention` works on scRGB float (S7: a 300×300 crop
   around (150, 371) of a 960×540 image).
-- **Open question for the requirements:** when an image is smaller than a
-  "fill" target, both ways return it unchanged (24×12 for 500×500), rather
-  than cropping it to the target's shape (12×12). Which one does the user
-  expect?
+- When an image is smaller than a "fill" target, both ways return it
+  unchanged (24×12 for 500×500) rather than cropping it to the target's
+  shape (12×12). **Owner decision (2026-12-15): that's correct.** An image
+  that already fits inside the target isn't changed.
 - The plain path's scRGB result still carries the source's CICP fields and
   ICC profile (LV-13); the core removes them before encoding.
+
+## Task 7: Tone mapping (HDR → SDR)
+
+**Answer:** libvips has no tone mapping: `scRGB2sRGB` clips everything
+above SDR white. libultrahdr's tone mapper can't be called on its own. It
+only runs inside `uhdrsave` from scRGB, and it's a one-line Reinhard curve
+that the spike reproduces exactly. **The core does tone mapping itself, in
+Rust, on a memory buffer, and uses the same curve for SDR outputs and for
+the base images of gain map JPEGs (Task 5's own-base path).** It's fast:
+0.1–0.3 s for 36 MP. The open question for Checkpoint 4 is the curve's
+character. The candidates are on the page.
+
+`tonemap` (`pwsh scripts/spike.ps1 tonemap`, 15 s) writes `out/tm/` and
+`out/tonemap.md`, and `out/index.html` gets a "Tone mapping" section.
+
+### libvips and libultrahdr
+
+- `scRGB2sRGB` on the ramp: 0.5× SDR white → 187, and everything from 1×
+  up → 255. `vips -l` lists no tone mapping operation; `tonelut` is a tone
+  curve for Lab images.
+- libultrahdr's tone mapper (`globalTonemap` in `jpegr.cpp`) is internal:
+  not in its public API, and not exposed by libvips except as the base image
+  of `uhdrsave` from scRGB. It's Reinhard on max(R,G,B), keeping hue:
+  `y (1 + y / H²) / (1 + y)` with H = 10000/203 = 49.26 for linear and PQ
+  input (1000/203 for HLG). The spike's reimplementation matches real
+  libultrahdr base images within ΔE ITP mean 0.5–2.1 (ramp, patches, S3,
+  S4, S7; S13 5.1, mostly JPEG detail at 1600 wide).
+- That curve puts SDR white at 0.50 and 4× at 0.80, so libultrahdr's base
+  images are dark: mean luminance 0.17 against 0.27 for plain clipping (S3).
+
+### Curves tried
+
+All work on max(R,G,B) and scale R, G and B by the same factor, so hue and
+saturation are kept. Colours outside sRGB are then clipped by `scRGB2sRGB`;
+gamut mapping is a separate question. SDR value of a grey at
+0.5 / 1 / 2 / 4 / 8× SDR white:
+
+| Curve | 0.5× | 1× | 2× | 4× | 8× | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Clip (`scRGB2sRGB`) | 0.50 | 1.00 | 1.00 | 1.00 | 1.00 | Highlights lost |
+| Reinhard, H 49.26 (libultrahdr) | 0.33 | 0.50 | 0.67 | 0.80 | 0.89 | Everything darker, low contrast |
+| Reinhard, H = source peak (10×) | 0.34 | 0.51 | 0.68 | 0.83 | 0.96 | The same, peak → white |
+| BT.2390 EETF, peak 10× → 203 nits | 0.47 | 0.70 | 0.88 | 0.98 | 1.00 | Shadows kept; the knee starts well below SDR white |
+| BT.2390 EETF, peak 5× → 203 nits | 0.50 | 0.78 | 0.96 | 1.00 | 1.00 | |
+| **Knee at 0.75, roll-off to the peak (10×)** | **0.50** | **0.88** | **0.96** | **0.98** | **1.00** | The SDR range untouched up to 0.75; only highlights compressed |
+
+- **BT.2390** (ITU-R BT.2390 EETF, from the source's peak down to 203 nits,
+  in PQ) keeps shadows and midtones exactly. But for a 10× peak its knee
+  starts at about 0.45× SDR white, so SDR white itself comes out at 0.70.
+- **Knee** is the spike's own: identity up to `k` = 0.75 × SDR white, then
+  extended Reinhard on the excess, with slope 1 at the knee and the source's
+  peak → white. It's closest to "an SDR export of the same photo": SDR
+  content stays as it is, and highlights roll off instead of clipping.
+- Mean luminance of the SDR results (S3 / S7): clip 0.27 / 0.24, knee
+  0.26 / 0.24, BT.2390 0.25 / 0.24, Reinhard (peak) 0.18 / 0.18,
+  libultrahdr 0.17 / 0.17.
+
+### Speed (S13, 7360×4912, Rust over a memory buffer)
+
+| Step | Time |
+| --- | --- |
+| Load (`jxlload`), decode to scRGB, copy into a Rust buffer | 0.67 s |
+| Reinhard, 1 thread | 0.11 s |
+| Knee, 1 thread | 0.09 s |
+| BT.2390, 1 thread | 3.4 s (two PQ conversions per pixel) |
+| BT.2390, 20 threads | 0.29 s |
+| Reinhard from libvips arithmetic (`maxpair`, `linear`, `divide`, `multiply`), evaluated to memory | 0.62 s |
+| BT.2390 (20 threads), back to libvips, `scRGB2sRGB`, JPEG Q 90 | 0.65 s |
+
+- A tone curve on max(R,G,B) is cheap in Rust. BT.2390's PQ round trip is
+  the only costly part, and a 1D lookup table on max(R,G,B) would remove it.
+- Building curves from libvips arithmetic is possible and stays lazy, but
+  it's slower here and awkward for anything with a knee. The core can map
+  over the buffer between `CICP2scRGB` (or `UHDR2scRGB`) and the encoder,
+  or write a libvips-style per-tile function later (Task 9 measures memory).
+
+### Inputs the tone mapping option needs
+
+The source's **peak brightness**, which sets where the curve puts white:
+
+| Source | MaxCLL in the file | Measured max of max(R,G,B), BT.2020 (BT.709) | 99.9th percentile |
+| --- | --- | --- | --- |
+| S3 (AVIF) | 704 nits | 751 (778) nits | 3.49× |
+| S4 (JPEG XL) | – (intensity target 704, not exposed: LV-11) | 714 (759) nits | 3.50× |
+| S7 (PNG) | 562 nits | 514 (672) nits at 1600 wide | 0.91× |
+| S13 (JPEG XL) | – (intensity target 604) | 938 nits at full size, 553 at 1600 wide | 0.99× |
+
+- MaxCLL is defined on the source's own RGB. Measured that way it agrees
+  with the file within 10% for S3. Measuring in BT.709 overstates
+  saturated colours.
+- **Measuring needs care.** A few small speculars set the maximum: S7's
+  99.9th percentile is 0.91× SDR white, but its maximum is 3.3×. Resizing
+  first changes the maximum too (S13: 938 → 553 nits). The peak should be
+  measured on the full-size image. A tone mapper that maps the absolute
+  maximum to white makes such images dimmer than they need to be; a high
+  percentile, or MaxCLL when present, is the better input.
+- Sources, in order: `clli-max-content-light-level` (PNG `cLLI`, AVIF
+  `clli`), the JPEG XL intensity target (needs our own reader, LV-11), a
+  gain map's `hdr-capacity-max` × SDR white, and otherwise measured.
+- For gain map JPEG outputs, the same peak sets `max_content_boost` and
+  `hdr-capacity-max` (Task 5).
+
+### Checkpoint 4 (open)
+
+The "Tone mapping" section of `out/index.html` shows, for the ramp, the
+patches, S3, S4, S7 and S13:
+
+- libultrahdr's base image;
+- clip;
+- Reinhard with libultrahdr's headroom;
+- Reinhard with the source's peak;
+- BT.2390;
+- knee;
+- the HDR source as PQ.
+
+The owner compares them with HDR off (or on an SDR display) and picks a
+direction: the knee position, or BT.2390, or something else. This replaces
+the brief's open question "tone mapping method".

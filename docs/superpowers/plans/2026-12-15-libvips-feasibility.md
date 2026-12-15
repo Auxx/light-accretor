@@ -275,19 +275,19 @@ look right on both.
 
 ## Task 7: Tone mapping (HDR → SDR)
 
-- [ ] Confirm that libvips has no HDR → SDR tone mapping, beyond clipping
+- [x] Confirm that libvips has no HDR → SDR tone mapping, beyond clipping
   in `scRGB2sRGB`.
-- [ ] Find what the gain map saver uses internally (libultrahdr's tone
+- [x] Find what the gain map saver uses internally (libultrahdr's tone
   mapper) and whether we can call it for SDR outputs too, so that the SDR
   results and the base images of gain map JPEGs match.
-- [ ] Prototype one tone mapping curve in Rust (the ITU-R BT.2390 EETF on
+- [x] Prototype one tone mapping curve in Rust (the ITU-R BT.2390 EETF on
   the maximum of R, G and B, as a starting point) applied with libvips
   arithmetic or over a memory buffer. Measure its speed on S13 and compare
   its look with libultrahdr's base image.
-- [ ] Note which inputs a tone mapping option will need (the source's peak
+- [x] Note which inputs a tone mapping option will need (the source's peak
   brightness: from metadata such as `cLLi`/MaxCLL, or measured from the
   pixels).
-- [ ] Add the results to `out/index.html`.
+- [x] Add the results to `out/index.html`.
 
 **Checkpoint 4:** the owner compares the tone-mapped SDR results with the
 HDR sources and libultrahdr's base images, and picks a direction.

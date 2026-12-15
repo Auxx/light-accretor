@@ -124,6 +124,14 @@ pub fn pq_encode(nits: f64) -> f64 {
     ((C1 + C2 * y) / (1.0 + C3 * y)).powf(M2)
 }
 
+/// PQ signal → absolute luminance (nits).
+pub fn pq_decode(e: f64) -> f64 {
+    let p = e.clamp(0.0, 1.0).powf(1.0 / M2);
+    let num = (p - C1).max(0.0);
+    let den = C2 - C3 * p;
+    10000.0 * (num / den).powf(1.0 / M1)
+}
+
 // ------------------------------------------------------------------ HLG
 
 /// HLG OOTF (BT.2100, Lw = 1000 nits, γ = 1.2), scene-linear [0,1] →
