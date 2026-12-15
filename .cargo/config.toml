@@ -1,0 +1,3 @@
+[alias]
+# The release tool (REQ-REL-005, REQ-REL-002).
+xtask = "run --quiet --package xtask --"

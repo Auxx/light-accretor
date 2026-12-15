@@ -216,7 +216,9 @@ LV-n and RV-n are the problems in
   ΔE ITP comparison become the core's test fixtures.
 - Packaging builds libvips and its codecs from pinned sources on Linux
   (D-1.2), so the Linux build takes its libvips prefix from the
-  environment, as the spike's `scripts/build-libvips-linux.sh` does.
+  environment (`LIBVIPS_DIR`), with the prefix that
+  `scripts/build-linux-deps.sh` builds from `third_party/libvips.toml` as
+  the default (REQ-REL-002, REQ-REL-003).
 - Batches run one source image at a time (D-1.7), so the batch runner is
   sequential over images and parallel inside libvips and the core's
   per-image work.

@@ -1,5 +1,5 @@
 .idea/
 /target
-/third_party/
+/third_party/libvips/
 /spikes/libvips-check/out/
 /spikes/libvips-check/target/

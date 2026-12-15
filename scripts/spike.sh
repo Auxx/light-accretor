@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds and runs the libvips feasibility spike (spikes/libvips-check) on
-# Linux against the libvips built by scripts/build-libvips-linux.sh
+# Linux against the libvips built by scripts/build-linux-deps.sh
 # (override with LIBVIPS_DIR).
 #
 # Usage: sh scripts/spike.sh probe
@@ -10,7 +10,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 vips=${LIBVIPS_DIR:-$root/third_party/libvips/linux-x86_64}
 if [ ! -f "$vips/lib/pkgconfig/vips.pc" ]; then
-    echo "libvips not found in $vips; run scripts/build-libvips-linux.sh first" >&2
+    echo "libvips not found in $vips; run scripts/build-linux-deps.sh first" >&2
     exit 1
 fi
 export PKG_CONFIG_PATH="$vips/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"

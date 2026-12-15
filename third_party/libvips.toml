@@ -1,0 +1,106 @@
+# libvips and its libraries, pinned for both platforms (REQ-REL-002, D-1.2).
+#
+# Windows: scripts/fetch-libvips.ps1 downloads the official build below,
+# checks its SHA-256 and that its versions.json lists the versions in
+# [windows-x86_64.versions], and unpacks it into
+# third_party/libvips/windows-x86_64/.
+#
+# Linux: scripts/build-linux-deps.sh downloads each [linux.<name>] source,
+# checks its SHA-256 and builds it into a prefix, in the order of this file.
+#
+# Every Linux library is pinned at the Windows build's version: the pin check
+# (`cargo xtask check-pins`) fails when a [linux.<name>] version differs from
+# [windows-x86_64.versions].<name>, or when either side has a library the
+# other lacks. The names are the keys of the Windows build's versions.json.
+#
+# To upgrade libvips (and its libraries), see "Upgrading libvips" in
+# README.md.
+
+[windows-x86_64]
+url = "https://github.com/libvips/build-win64-mxe/releases/download/v8.19.0/vips-dev-x64-all-8.19.0.zip"
+sha256 = "93ec360ed025340fc50772a1cf708713c2b2f0031f79aaa56887073ec9ca49e9"
+
+# From the archive's versions.json.
+[windows-x86_64.versions]
+mozjpeg = "0826579"
+png = "1.6.59"
+webp = "1.6.0"
+lcms = "2.20"
+exif = "0.6.26"
+highway = "1.4.0"
+brotli = "1.2.1"
+jxl = "0.13.0"
+aom = "3.15.3"
+heif = "1.23.7"
+uhdr = "2.0.2"
+imagequant = "2.4.1"
+vips = "8.19.0"
+
+# The Windows build's JPEG library: mozjpeg at this commit
+# (08265790774cd0714832c9e675522acbe5581437).
+[linux.mozjpeg]
+version = "0826579"
+url = "https://github.com/mozilla/mozjpeg/archive/08265790774cd0714832c9e675522acbe5581437.tar.gz"
+sha256 = "b680167bd5d9afebdd576a12f8c49d2c9066a3b92ef96a2b2c5f7829b8600fe5"
+
+[linux.png]
+version = "1.6.59"
+url = "https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.59.tar.gz"
+sha256 = "2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5"
+
+[linux.webp]
+version = "1.6.0"
+url = "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz"
+sha256 = "e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564"
+
+[linux.lcms]
+version = "2.20"
+url = "https://github.com/mm2/Little-CMS/releases/download/lcms2.20/lcms2-2.20.tar.gz"
+sha256 = "18ff5504fa9cc8a2b1f3591180d90ead16c8a2ea78e530523b46eab70e1ca6b9"
+
+[linux.exif]
+version = "0.6.26"
+url = "https://github.com/libexif/libexif/releases/download/v0.6.26/libexif-0.6.26.tar.xz"
+sha256 = "4a055ed6575e61ca46c3172be3c753cc16c9becd0f99ec71d58dd0e471476c0c"
+
+[linux.highway]
+version = "1.4.0"
+url = "https://github.com/google/highway/archive/refs/tags/1.4.0.tar.gz"
+sha256 = "e72241ac9524bb653ae52ced768b508045d4438726a303f10181a38f764a453c"
+
+[linux.brotli]
+version = "1.2.1"
+url = "https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz"
+sha256 = "98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f"
+
+[linux.jxl]
+version = "0.13.0"
+url = "https://github.com/libjxl/libjxl/archive/refs/tags/v0.13.0.tar.gz"
+sha256 = "24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2"
+
+[linux.aom]
+version = "3.15.3"
+url = "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz"
+sha256 = "12c01dc731ed7b5a999e28120b45bf58a002ba3435a4ba2cfbc1e084a27c9c04"
+
+# AV1 (aom) only, no HEVC (AC-REL-002.4).
+[linux.heif]
+version = "1.23.7"
+url = "https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz"
+sha256 = "f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475"
+
+[linux.uhdr]
+version = "2.0.2"
+url = "https://github.com/google/libultrahdr/archive/refs/tags/v2.0.2.tar.gz"
+sha256 = "aa8d193bb887c348c419780511dd03b374f4e07af8812b6d3f80c8537cf1ef2c"
+
+# Lovell's BSD-licensed fork of libimagequant 2.4.1, as the Windows build.
+[linux.imagequant]
+version = "2.4.1"
+url = "https://github.com/lovell/libimagequant/archive/refs/tags/v2.4.1.tar.gz"
+sha256 = "c38461991a42bb8c9745cb6ea96a0da55cc7fb510b35fc18803276afa59e63aa"
+
+[linux.vips]
+version = "8.19.0"
+url = "https://github.com/libvips/libvips/releases/download/v8.19.0/vips-8.19.0.tar.xz"
+sha256 = "a2eb91459bd12bbe25c5a76e186efb410f56291bec4b8939a40f80228c153464"

@@ -1,0 +1,5 @@
+# The toolchain for the product and its tools, so that the PR checks and
+# developers format and lint with the same version (AC-REL-001.5).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
