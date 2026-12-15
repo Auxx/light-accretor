@@ -12,6 +12,7 @@ description = "Throwaway spike: what libvips 8.19.0 through rs-vips 0.8.0 can do
 rs-vips = "=0.8.0"
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
+png = "0.18"
 
 [build-dependencies]
 pkg-config = "0.3"

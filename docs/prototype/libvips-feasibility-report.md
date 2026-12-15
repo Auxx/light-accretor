@@ -1,6 +1,7 @@
 # libvips Feasibility Report
 
-> Status: **In progress.** Tasks 1 and 2 done (2026-12-15). Plan:
+> Status: **In progress.** Tasks 1–3 done (2026-12-15); Checkpoint 2 (the
+> owner's look in Chrome) is open. Plan:
 > [`2026-12-15-libvips-feasibility.md`](../superpowers/plans/2026-12-15-libvips-feasibility.md).
 
 This report answers the questions in the plan, one section per task, with
@@ -219,3 +220,190 @@ S9 is missing (see `samples/README.md`).
   `png-comment-N-<key>` (HDRFrame writes its capture settings there), and
   JPEG thumbnails as `jpeg-thumbnail-data`. AVIF adds `heif-compression`
   (`av1`), `heif-primary` and `n-pages`.
+
+## Task 3: Reference images and round trips
+
+**Answer:** libvips carries PQ and HLG with BT.2020 and Display P3 primaries
+correctly in PNG (16 bit), AVIF (10 and 12 bit) and JPEG XL (16 bit and
+float), and SDR in every format. Losslessly, the decoded files match the
+reference to well under one ΔE ITP. Where libvips fails, it's in specific
+places, and the core can avoid all of them:
+
+1. **`jxlsave` with `bitdepth` below 16 writes an image about 64× too dark.**
+   Every 10-bit JPEG XL result is broken (ΔE ITP ≈ 500). Use 16 bit or
+   float.
+2. **`CICP2scRGB` ignores the transfer function for float input.** A float
+   JPEG XL with PQ or HLG decodes wrong (ΔE ITP 155–223) unless it's first
+   quantised to 16 bit, or decoded by our own code.
+3. **Custom primaries (JPEG XL) only work through ICC profiles, and lcms
+   with a PQ ICC profile is inaccurate in the shadows** (ΔE ITP mean 2–5.5).
+   A lossless file written that way has no CICP fields at all after
+   loading. The core needs its own maths for custom primaries.
+
+Each is described below.
+
+### What was run
+
+- `make-refs` writes three scRGB float references to `out/refs/` (1.0 =
+  SDR white = 203 nits, libvips' scale for PQ and HLG):
+  - `ramp`: grey, 0 to 10× SDR white (top half) and 0 to 1× (bottom half).
+  - `patches`: white, the sRGB, Display P3 and BT.2020 primaries, and the P3
+    and BT.2020 secondaries, with the largest channel at 1× and at 4× SDR
+    white.
+  - `detail`: line, checkerboard and zone-plate patterns for Task 6.
+
+  For each it also writes a 16-bit PQ BT.2020 PNG with a `cICP` chunk. The
+  spike encodes these itself, with the `png` crate, so the visual reference
+  doesn't depend on libvips. exiftool and libvips both read their tags as
+  9/16/0/1.
+- `roundtrip` encodes `ramp` and `patches` for every row of the plan's
+  table, saves, loads, decodes back to scRGB and compares. 196 results.
+  - Encoding: `scRGB2CICP` (primaries, transfer function, depth 8 or 16)
+    where CICP can describe the target. Otherwise `scRGB2XYZ` → `icc_export`
+    with a profile:
+    - Adobe RGB, taken from S6;
+    - ProPhoto and DaVinci Wide Gamut PQ, taken from S12;
+    - libvips' built-in `srgb` and `p3`, for JPEG and WebP, which have no
+      CICP.
+  - Bit depth comes from the saver's `bitdepth`. Float JPEG XL is the 16-bit
+    CICP signal in a float image.
+  - "scRGB saved as is" rows let libvips choose.
+  - Lossless where the format allows it, then lossy: AVIF Q 60, JPEG XL
+    Q 90, JPEG Q 90 (Q 100 stands in for lossless), WebP Q 90.
+  - Decoding works the way the core would: `CICP2scRGB` when CICP is
+    complete; otherwise the embedded ICC profile (`icc_import` → `XYZ2scRGB`,
+    ×10000/203 for a PQ profile); otherwise assume sRGB.
+  - The comparison uses the spike's own colour maths (`colour.rs`: matrices
+    derived from the primaries' xy, Bradford adaptation for ProPhoto's D50,
+    PQ, HLG with the BT.2100 OOTF at 1000 nits, ΔE ITP per BT.2124). It
+    compares against what the file *should* hold: the reference clipped to
+    the target's gamut and range. Expected clipping, such as SDR highlights
+    or out-of-gamut patches, doesn't count as error.
+  - "ΔE ITP max" counts pixels of at least 1 nit only. Near black, one
+    8-bit step is ΔE ITP 7–25, which says nothing about tagging. The p99 and
+    mean cover all pixels.
+- Tags are checked with exiftool 13.54: `cICP` in PNG, `nclx` in AVIF, and
+  ICC profile descriptions. **JPEG XL tags are not checked yet:**
+  `scripts/fetch-jxl-tools.ps1` fetches libjxl 0.13.0's `jxlinfo`, but
+  running a downloaded binary needs the owner's go-ahead. `roundtrip` uses
+  `jxlinfo` automatically once it's there.
+- `html` writes `out/index.html`, which shows every result above its
+  reference.
+
+The full table is in `out/roundtrip.md` (and `.tsv`). The summary below uses
+the lossless results unless it says otherwise.
+
+### Results
+
+| Format | Bits | Transfer × primaries | Tag in the file (exiftool) | ΔE ITP max, ramp / patches | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| PNG | 16 | PQ, HLG × BT.2020, P3 | `cICP` 9 or 12 / 16 or 18 / 0 / 1 | 0.02 / 0.01 | ✅ |
+| PNG | 8, 16 | sRGB × sRGB, P3, BT.2020 | `cICP` 1, 12 or 9 / 13 / 0 / 1 | 8 bit: 1.4 / 1.0; 16 bit: 0.01 / 0.004 | ✅ (SDR PNGs get a `cICP` chunk, not an ICC profile) |
+| PNG | 8, 16 | Adobe RGB (ICC) | `iCCP` "Adobe RGB (1998)" | 2.6 / 0.3 | ✅ |
+| AVIF | 10, 12 | PQ, HLG × BT.2020, P3 | `nclx` …/0/1 | 10 bit: 0.7–0.8 / 0.5–0.7; 12 bit: 0.2 / 0.1–0.2 | ✅ (lossy: mean 0.6–1.0 / 1.0–3.6) |
+| AVIF | 8, 10 | sRGB × sRGB, P3, BT.2020 | `nclx` …/13/0/1 | 8 bit: 1.4 / 1.0; 10 bit: 0.7 / 0.3 | ✅ |
+| AVIF | 8, 10 | Adobe RGB (ICC) | ICC "Adobe RGB (1998)" only, no `nclx` | 2.6 / 0.3 | ✅ |
+| JPEG XL | **10** | PQ, HLG × BT.2020, P3, custom | not checked | **≈ 520–600** | ❌ libvips bug 1 |
+| JPEG XL | 16 | PQ, HLG × BT.2020, P3 | not checked | 0.02 / 0.01 | ✅ (lossy: mean 0.3 / 0.8) |
+| JPEG XL | float | PQ, HLG × BT.2020, P3 | not checked | 0.02 / 0.02 | ⚠️ only through 16 bit (bug 2) |
+| JPEG XL | 16 | PQ × DaVinci Wide Gamut (ICC) | not checked | 31 / 14 (mean 5.5 / 2.1) | ⚠️ limit 3 |
+| JPEG XL | 8 | sRGB × sRGB, P3 | not checked | 1.4 / 0.4 | ✅ |
+| JPEG XL | 8 | Adobe RGB, ProPhoto (ICC) | not checked | 2.6 / 0.3; 3.5 / 1.5 | ✅ |
+| JPEG XL | float | scRGB saved as is (linear BT.709) | not checked | 0.00 / 0.00 | ✅ exact; loads as CICP 1/8 |
+| JPEG | 8 | sRGB, Display P3, Adobe RGB (ICC) | ICC "sRGB", "sP3C", "Adobe RGB (1998)" | 2.2–2.6 / 0.6, **8.5**, 1.2 | ✅, with a P3 caveat (below) |
+| WebP | 8 | sRGB, Display P3 (ICC) | ICC "sRGB", "sP3C" | 2.2 / 0.03, **8.0** | ✅ lossless; lossy 4:2:0 bleeds at saturated edges |
+| PNG, AVIF | 16, 12 | scRGB saved as is | `cICP` / `nclx` 9/16/0/1 | 0.02 / 0.01; 0.2 / 0.2 | ✅ libvips picks PQ BT.2020 itself |
+
+Clipping behaved as expected everywhere:
+
+- SDR targets clip the ramp above 1.0 (32% of its pixels).
+- HLG clips above 1000 nits (14%).
+- PQ clips nothing.
+- Out-of-gamut patches clip to the target's gamut (6–88% of the patch
+  pixels, depending on the target).
+
+### libvips bugs and limits found
+
+1. **`jxlsave` with `bitdepth` < 16 on 16-bit input (bug).** libvips shifts
+   the samples down to the requested depth (`vips_rshift_const1`), sets
+   `JXL_BIT_DEPTH_FROM_CODESTREAM` and passes them on as `JXL_TYPE_UINT16`.
+   libjxl still reads them as full-range 16-bit values. The file ends up
+   holding the 16-bit value divided by 64 and requantised to 10 bits: every
+   decoded value is a multiple of 65535/1023. For example, the ramp's 54332
+   becomes 13 × 64.06 = 833. The image is black or nearly so, with about
+   14 grey levels. 8 bit (from `uchar`) and 16 bit are fine. **The core
+   saves JPEG XL at 16 bit or float**, until this is fixed upstream (to be
+   reported).
+2. **`CICP2scRGB` on float input applies the matrix (and the HLG OOTF) but
+   no transfer function.** `jxlload` gives float JPEG XL files as `scrgb`
+   images that hold PQ or HLG signal values, plus CICP fields. Decoding
+   those directly is off by ΔE ITP 155–223. The spike quantises to 16 bit
+   first (`×65535`, `ushort`, `rgb16`, then `CICP2scRGB`); the core should
+   do the same, or use its own transfer functions for float.
+3. **`CICP2scRGB`'s options don't work** (from the 8.19.0 source).
+   `build()` picks the matrix and the transfer LUT from local variables that
+   are only filled from the image's CICP fields. So `colour_primaries` and
+   `transfer_characteristics` passed as options are ignored, and on an
+   image without CICP fields the variables are uninitialised. **The core
+   always sets the CICP fields on the image and never passes these
+   options.** (`scRGB2CICP` doesn't have this problem; its options work.)
+4. **Primaries 2 ("unspecified") are treated as BT.709** by `CICP2scRGB`,
+   and transfer 2 as linear. Combined with Task 2's finding that `jxlload`
+   reports custom primaries as 2, a custom-primaries JPEG XL decoded through
+   CICP alone gets the wrong colours silently. The core falls back to the
+   ICC profile whenever primaries or transfer function is 2.
+5. **Custom primaries are only reachable through ICC profiles**, since
+   `scRGB2CICP` knows only the H.273 codes:
+   - With libjxl's DaVinci Wide Gamut PQ profile, lcms gets the shadows
+     wrong: about 1.4 nits comes back as 0.6, which gives a ramp ΔE ITP
+     mean of 5.5. The wide-gamut patches are within 14.
+   - Lossy JPEG XL loads with CICP 2/16 (PQ known). Lossless JPEG XL loads
+     with **no CICP fields at all**, so PQ can only be recognised from the
+     profile: its `cicp` tag, or libjxl's `…_PeQ` name.
+
+   For HDR with custom primaries, the core should do the matrix and the PQ
+   curve itself, and hand libjxl a structured colour encoding (which libvips
+   can't do; see Task 4).
+6. **`scRGB2CICP` clips after the HLG inverse OOTF, per channel.** An
+   out-of-gamut colour going into HLG Display P3 changes a little in
+   brightness: BT.2020 blue comes back as 1.187 instead of 1.117, ΔE ITP 4.
+   This only affects colours outside the target gamut. It only matters if
+   we want gamut mapping rather than clipping.
+7. **libvips' built-in `p3` profile is the compact "sP3C"** (red's Z clamped
+   from −0.00105 to 0, blue's Z 0.78308 instead of 0.78407). In JPEG and
+   WebP that shifts the clipped P3 red corner by ΔE ITP 8.5. Everything
+   else is within 0.4. The core should embed a full Display P3 profile, such
+   as the one in S11, rather than `p3`.
+8. **AVIF from `scRGB2CICP` is encoded as RGB**, because matrix
+   coefficients 0 (identity) forces 4:4:4 RGB in AV1. Setting
+   `cicp-matrix-coefficients` to 9 (BT.2020) or 1 (BT.709) before
+   `heifsave` makes libheif encode YCbCr, with the same `nclx` primaries and
+   transfer function (exiftool: 9/16/9/1). On the ramp that was 16–20%
+   smaller and at least as accurate (mean ΔE ITP 0.55 against 0.91 for PQ).
+   The synthetic images are too small to judge compression properly; Task 9
+   uses real images. **The core sets the matrix for lossy AVIF.**
+   `heifsave` defaults to 12 bit for 16-bit input.
+9. Lossy WebP (4:2:0) and lossy JPEG XL have large *maximum* errors only at
+   the edges between saturated patches (WebP up to 95 at a P3 red edge;
+   JPEG XL 30–48), with means of 0.6–2.1. That's normal for lossy
+   compression of synthetic edges, not a tagging problem.
+
+### What libvips does automatically
+
+- Saving an scRGB float image to PNG or AVIF converts it to **PQ, BT.2020,
+  16 bit** (AVIF: 12 bit) and drops any ICC profile. This is in
+  `vips__foreign_convert_saveable`, and the results matched (ΔE ITP 0.02).
+- Saving it to JPEG XL keeps it as **float, linear BT.709** (CICP 1/8 on
+  load), exactly. Whether Chrome shows such a file as HDR is part of
+  Checkpoint 2.
+- `heifsave` adds a second `colr` box (`nclx` next to ICC) only for HDR
+  transfer functions. An SDR AVIF with an ICC profile has no `nclx`.
+
+### Checkpoint 2 (open)
+
+Open `spikes/libvips-check/out/index.html` in Chrome on Windows with HDR
+on (`pwsh scripts/spike.ps1 make-refs`, `… roundtrip`, `… html` re-create
+it). Every HDR result should look like the PQ reference under it, with the
+ramp's top half and the 4× patches above SDR white. Every SDR result should
+look normal, with highlights clipped to white. The 10-bit JPEG XL rows are
+expected to be black.

@@ -177,14 +177,14 @@ Can start without all samples and be re-run as they arrive.
 The heart of the check: can every supported format carry every transfer
 function and set of primaries we need, losslessly enough?
 
-- [ ] Subcommand `make-refs`: generate synthetic scRGB float images with
+- [x] Subcommand `make-refs`: generate synthetic scRGB float images with
   known values:
   - a grey ramp from 0 to 10× SDR white (to see clipping and the transfer
     function's shape);
   - colour patches at the edges of Display P3 and BT.2020 (outside sRGB),
     at SDR white and at 4× SDR white;
   - a fine detail pattern (for the resize tests in Task 6).
-- [ ] Subcommand `roundtrip`: for each combination below, convert the
+- [x] Subcommand `roundtrip`: for each combination below, convert the
   reference with `scRGB2CICP` (or an ICC profile where CICP can't express
   it), save, load the file again, convert back to scRGB and report the
   largest error, in linear values and in ΔE ITP (ITU-R BT.2124), plus
@@ -207,7 +207,9 @@ function and set of primaries we need, losslessly enough?
   browser reads: `cICP` chunk in PNG, `nclx` in AVIF, the colour encoding
   in JPEG XL (`jxlinfo`), and ICC profiles (`exiftool`). Note which tools
   were used.
-- [ ] Subcommand `html`: write `out/index.html` that shows every result next
+  (PNG, AVIF, JPEG and WebP done with exiftool 13.54. JPEG XL waits for
+  `jxlinfo`: `scripts/fetch-jxl-tools.ps1` needs the owner's go-ahead.)
+- [x] Subcommand `html`: write `out/index.html` that shows every result next
   to the reference, for viewing in Chrome.
 
 **Checkpoint 2:** the owner opens `out/index.html` in Chrome on an HDR

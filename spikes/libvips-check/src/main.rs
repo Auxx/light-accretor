@@ -8,8 +8,12 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use rs_vips::{Vips, VipsImage, bindings};
 
+mod colour;
+mod html;
 mod icc;
 mod inspect;
+mod refs;
+mod roundtrip;
 
 #[derive(Parser)]
 #[command(about = "libvips feasibility checks for Light Accretor")]
@@ -33,6 +37,25 @@ enum Command {
         #[arg(long)]
         all: bool,
     },
+    /// Write the synthetic reference images to out/refs
+    MakeRefs,
+    /// Save the references in every format and combination, load, compare
+    Roundtrip {
+        /// Only results whose file name contains this
+        #[arg(long)]
+        only: Option<String>,
+    },
+    /// Write out/index.html from out/roundtrip.tsv
+    Html,
+}
+
+/// spikes/libvips-check/out
+fn out_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("out")
+}
+
+fn samples_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples")
 }
 
 fn main() -> Result<()> {
@@ -42,6 +65,9 @@ fn main() -> Result<()> {
         Command::Probe => probe(),
         Command::Load { file } => load(&file),
         Command::Inspect { paths, all } => inspect::run(&paths, all),
+        Command::MakeRefs => refs::run(&out_dir()),
+        Command::Roundtrip { only } => roundtrip::run(&out_dir(), &samples_dir(), only.as_deref()),
+        Command::Html => html::run(&out_dir()),
     };
     Vips::shutdown();
     result
