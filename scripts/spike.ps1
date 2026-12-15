@@ -20,7 +20,7 @@ $env:PATH = "$Bin;$env:PATH"
 # The first argument is the subcommand, never a path.
 $Resolved = @(for ($i = 0; $i -lt $args.Count; $i++) {
     $a = $args[$i]
-    if ($i -gt 0 -and $a -notlike '-*' -and (Test-Path $a)) { (Resolve-Path $a).Path } else { $a }
+    if ($i -gt 0 -and $a -notlike '-*' -and (Test-Path $a)) { (Resolve-Path $a).ProviderPath } else { $a }
 })
 Push-Location (Join-Path $RepoRoot 'spikes/libvips-check')
 try {

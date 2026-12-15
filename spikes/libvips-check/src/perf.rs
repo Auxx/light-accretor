@@ -174,7 +174,11 @@ pub fn child(out: &Path, samples: &Path, concurrency: usize, mode: &str) -> Resu
     let p_thumb = dir.join(format!("thumb-{concurrency}-{mode}.avif"));
     enc.heifsave_with_opts(
         p_thumb.to_str().unwrap(),
-        VOption::new().set("compression", ForeignHeifCompression::Av1 as i32).set("bitdepth", 10).set("Q", 60),
+        VOption::new()
+            .set("compression", ForeignHeifCompression::Av1 as i32)
+            .set("encoder", rs_vips::enums::ForeignHeifEncoder::Aom as i32)
+            .set("bitdepth", 10)
+            .set("Q", 60),
     )?;
     let t_thumb = t.elapsed().as_secs_f64();
 

@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 use rs_vips::{Vips, VipsImage, bindings};
 
 mod colour;
+mod compare;
 mod gainmap;
 mod html;
 mod icc;
@@ -77,6 +78,17 @@ enum Command {
     },
     /// Write out/index.html from out/roundtrip.tsv and out/samples.tsv
     Html,
+    /// Compare out/ with another platform's out folder; writes out/compare.md
+    Compare {
+        /// The other platform's out folder
+        other: PathBuf,
+        /// Name of this platform in the report
+        #[arg(long, default_value = "this")]
+        name: String,
+        /// Name of the other platform in the report
+        #[arg(long, default_value = "other")]
+        other_name: String,
+    },
 }
 
 /// spikes/libvips-check/out
@@ -105,6 +117,7 @@ fn main() -> Result<()> {
         Command::Perf => perf::run(&out_dir(), &samples_dir()),
         Command::PerfChild { concurrency, mode } => perf::child(&out_dir(), &samples_dir(), concurrency, &mode),
         Command::Html => html::run(&out_dir()),
+        Command::Compare { other, name, other_name } => compare::run(&out_dir(), &other, &name, &other_name),
     };
     Vips::shutdown();
     result

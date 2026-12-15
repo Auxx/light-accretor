@@ -320,11 +320,13 @@ HDR sources and libultrahdr's base images, and picks a direction.
 
 ## Task 10: Fedora 45 (WSL)
 
-- [ ] In the `FedoraLinux-45` WSL distribution: check `dnf info vips` and
+- [x] In the `FedoraLinux-45` WSL distribution: check `dnf info vips` and
   the codec subpackages (`vips-heif`, `vips-jxl`, …). Is it 8.19.0, and
   does it have libultrahdr? If not, build libvips 8.19.0 from source with
-  Meson into a local prefix, and record the dependencies.
-- [ ] Build the spike with `pkg-config`, run `probe`, `roundtrip` and the
+  Meson into a local prefix, and record the dependencies. (8.18.3; built
+  from source by `scripts/build-libvips-linux.sh`, which lists the
+  packages.)
+- [x] Build the spike with `pkg-config`, run `probe`, `roundtrip` and the
   gain map tasks, and compare the numbers with Windows. Any difference
   (codec versions, missing features) goes into the report.
 

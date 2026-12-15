@@ -9,6 +9,10 @@
 Versions: libvips 8.19.0 (official Windows build `vips-dev-x64-all-8.19.0`,
 with libjxl 0.13.0, libheif 1.23.7, aom 3.15.3, libpng 1.6.59, libuhdr
 2.0.2), rs-vips 0.8.0. Source references are to the `v8.19.0` tag.
+Task 10 repeated every check on Fedora 45 with libvips 8.19.0 built from
+source against Fedora's libjxl 0.11.2, libheif 1.23.7 and libultrahdr
+1.4.0: every issue below reproduces there too, except where an issue says
+otherwise.
 
 Each issue has a kind:
 
@@ -45,8 +49,9 @@ The repro commands are PowerShell, with the libvips `bin` folder on `PATH`.
 | [LV-18](#lv-18-only-thumbnail-updates-the-gain-map) | Limitation | `resize`, `extract_area`, `autorot`, … | Keep the original gain map; a crop misaligns it | Maybe (docs) |
 | [LV-19](#lv-19-thumbnail-isnt-hdr-safe) | Limitation | `thumbnail` | scRGB input comes back as 8-bit sRGB; float CICP input breaks in linear mode; CICP 2/2 isn't linearised | Maybe (docs; float depth is a bug) |
 | [LV-20](#lv-20-jpegsave-turns-hdr-images-into-gain-map-jpegs) | Limitation (docs) | `jpegsave` | scRGB, CICP PQ/HLG or gain map images are passed to `uhdrsave` | Maybe (docs) |
-| [LV-21](#lv-21-uhdrsave-drops-xmp-and-fails-without-keep-gainmap) | Bug | `uhdrsave` | Never writes XMP; fails when `keep` excludes `Gainmap` | Yes |
+| [LV-21](#lv-21-uhdrsave-drops-xmp-and-fails-without-keep-gainmap) | Bug | `uhdrsave` | Never writes XMP (with libultrahdr 2.0.2); fails when `keep` excludes `Gainmap` | Yes |
 | [LV-22](#lv-22-dpi-only-through-exif) | Limitation | `jpegsave`, `webpload`, `heifload` | No JFIF density; WebP/AVIF loaders ignore EXIF resolution; stale Photoshop resolution kept | Maybe |
+| [LV-23](#lv-23-jxlload-decodes-lossy-jpeg-xl-with-an-icc-profile-to-8-bit-linear-srgb) | Bug | `jxlload` (+ libjxl 0.11 encoder) | Lossy JPEG XL with an ICC profile loads as clipped, banded 8-bit linear sRGB | Yes |
 | [RV-1](#rv-1-rs-vips-links-only-libvips) | Bug | rs-vips 0.8.0 | Build script doesn't link glib/gobject on Windows | Yes (rs-vips) |
 | [RV-2](#rv-2-rs-vips-set-and-remove-change-shared-images) | Limitation | rs-vips 0.8.0 | `set_*`/`remove` change the image in place, which may be a shared, cached result | Maybe (docs) |
 
@@ -535,7 +540,10 @@ image and gain map (Task 5).
 - `uhdrsave` never writes XMP, even when the image has `xmp-data` and
   `keep` includes `Xmp`: libultrahdr's encoder only takes EXIF
   (`uhdr_enc_set_exif_data`), and the base JPEG's own APP1 XMP doesn't
-  survive the re-assembly.
+  survive the re-assembly. **Depends on the libultrahdr version:** with
+  libultrahdr 2.0.2 (Windows build) the XMP is lost; with 1.4.0 (Fedora 45)
+  the attached XMP is in the file (Task 10). `uhdrsave.c` itself never
+  mentions XMP, so the difference is in libultrahdr.
 - With a `keep` that leaves out `Gainmap` (including `keep: none`), the
   gain map fields are removed before `uhdrsave` reads them, and the save
   fails: `vips_image_get: field "gainmap-max-content-boost" not found`.
@@ -568,6 +576,49 @@ by one; add XMP to the finished file ourselves if the requirements want it.
 **Workaround in the core:** keep a minimal EXIF (resolution only) for
 outputs with a DPI setting (Task 8 shows it works in every format); drop
 `iptc-data` unless IPTC is wanted.
+
+## LV-23: `jxlload` decodes lossy JPEG XL with an ICC profile to 8-bit linear sRGB
+
+**Kind:** Bug (probable cause from the behaviour; libvips source not yet
+read). **Found in:** Task 10.
+
+A lossy JPEG XL is stored in XYB. When its colour space is an ICC profile
+rather than an enum colour encoding, libjxl can't give the pixels back in
+that space without a colour management system, and returns linear sRGB
+instead. `jxlload` takes that as it is: the image loads as 8 bits per
+channel, tagged CICP 1/8 with a synthesised ICC profile
+`RGB_D65_SRG_Rel_Lin`. The result is clipped to the sRGB gamut and badly
+banded in the shadows.
+
+- On Fedora 45, libjxl 0.11.2's encoder keeps even the standard sRGB
+  (`sRGB IEC61966-2.1`) and Display P3 profiles as ICC, so every lossy
+  JPEG XL that `jxlsave` writes from an image with an ICC profile hits this.
+  In the Task 4 round trip, S11 (Display P3) went from ΔE ITP max 58 / p99
+  14 on Windows to max 119 / p99 51 on Fedora. In the orientation test,
+  S10 came back too dark (mean 64 instead of 114).
+- libjxl 0.13.0 (Windows build) turns those profiles into an enum colour
+  encoding, so the same save works there.
+- It isn't the saver's platform that matters: the Windows build loads the
+  Fedora-written file the same way (CICP 1/8, linear). Any lossy JPEG XL
+  with a real ICC profile, from any software, will load like this on both
+  platforms.
+
+Repro (Fedora 45, `spike samples --only S11`; then on either platform):
+
+```sh
+jxlinfo out/srt/S11-sample-sdr2/jxl-8-srgb-displayp3-lossy.jxl  # 548-byte ICC profile
+vipsheader -a out/srt/S11-sample-sdr2/jxl-8-srgb-displayp3-lossy.jxl  # cicp 1/8, uchar
+```
+
+**To discuss upstream:** give libjxl a CMS (`JxlDecoderSetCms`) and ask for
+the embedded profile's space, or at least ask for float or 16-bit output
+when the decoder falls back to linear.
+
+**Workaround in the core:** when saving JPEG XL, remove the ICC profile and
+set the CICP fields (as LV-13 already requires), so the file gets an enum
+colour encoding with any libjxl. For reading, check what loading a lossy
+ICC JPEG XL gives and, if it's linear, request float output ourselves;
+this needs a test once the core exists.
 
 ## RV-1: rs-vips links only libvips
 

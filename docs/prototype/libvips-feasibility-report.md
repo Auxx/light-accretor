@@ -1,7 +1,7 @@
 # libvips Feasibility Report
 
-> Status: **In progress.** Tasks 1–9 done (2026-12-15); Checkpoint 4 decided;
-> Checkpoints 2 and 3 (the owner's look in Chrome) are open. Plan:
+> Status: **In progress.** Tasks 1–10 done (2026-12-15); Checkpoint 4 decided;
+> Checkpoints 2, 3 (the owner's look in Chrome) and 5 are open. Plan:
 > [`2026-12-15-libvips-feasibility.md`](../superpowers/plans/2026-12-15-libvips-feasibility.md).
 
 This report answers the questions in the plan, one section per task, with
@@ -1176,5 +1176,132 @@ The machine is the dev PC with 20 logical CPUs, under Windows 11.
     all threads.
   - Batch time scales with the number of images × outputs; the full-size
     JPEG XL dominates.
-- The same measurement runs on Fedora in Task 10. The child reads
-  `VmHWM`/`VmPeak` from `/proc` there.
+- Task 10 has the same measurement on Fedora: faster, with more resident
+  memory because of glibc's malloc arenas.
+
+## Task 10: Fedora 45 (WSL)
+
+**Answer:** Fedora 45 packages libvips **8.18.3**, so the spike used
+libvips **8.19.0 built from source** against Fedora's own codec libraries.
+With that build, every check gives the same result as on Windows **except
+JPEG XL**:
+
+- **Lossy JPEG XL from an image with an ICC profile is broken with Fedora's
+  libjxl 0.11.2** (LV-23).
+- Lossy JPEG XL quality differs slightly, as expected between libjxl
+  versions.
+- `uhdrsave` keeps XMP with Fedora's libultrahdr 1.4.0.
+- Fedora is faster (5.6 s against 7.1 s for S13's three outputs) but uses
+  more resident memory unless glibc's malloc arenas are limited.
+
+**For packaging, the core should bundle its own codec libraries on Linux
+(libjxl ≥ 0.13 at least) rather than take the distribution's**, and it
+should never hand libjxl an ICC profile for HDR or standard colour spaces.
+
+### Set-up
+
+- `dnf list vips*`: 8.18.3 (`vips`, `vips-heif`, `vips-jxl`, …). Fedora's
+  codec libraries:
+
+  | Library | Fedora 45 | Windows build |
+  | --- | --- | --- |
+  | libjxl | 0.11.2 | 0.13.0 |
+  | libultrahdr | 1.4.0 (git 2025-12-02) | 2.0.2 |
+  | libheif | 1.23.7 | 1.23.7 |
+  | AV1 in libheif | aom 3.15.3, dav1d, FFmpeg (decode); aom, SVT-AV1, rav1e (encode) | aom 3.15.3 only |
+  | HEVC in libheif | none | none |
+  | libpng | 1.6.59 | 1.6.59 |
+  | JPEG | libjpeg-turbo 3.1.4 | mozjpeg |
+  | lcms2 | 2.16 | (bundled) |
+
+- `scripts/build-libvips-linux.sh` (POSIX `sh`) downloads the 8.19.0
+  tarball, checks its SHA-256 (`a2eb9145…8c153464`) and builds it with
+  Meson into `third_party/libvips/linux-x86_64` (git-ignored):
+  - the same format set as the Windows build: libpng rather than libspng,
+    and everything built in (no modules);
+  - the Fedora `-devel` packages it needs are listed at the top of the
+    script.
+- `scripts/spike.sh` is the counterpart of `spike.ps1`: it sets
+  `PKG_CONFIG_PATH` and `LD_LIBRARY_PATH`, and `build.rs` finds libvips and
+  libheif through `pkg-config`. rs-vips needed nothing extra on Linux:
+  `vips.pc` brings glib and gobject.
+- The spike now asks `heifsave` for the aom encoder explicitly, since
+  Fedora's libheif also has SVT-AV1 and rav1e. Windows only has aom, so its
+  results don't change.
+- Fedora's exiftool needs `perl-IO-Compress` and `perl-IO-Compress-Brotli`.
+  Without them it silently skips compressed chunks: PNG `iCCP`, and JPEG
+  XL's Brotli-compressed EXIF and XMP boxes. The first comparison then
+  showed "missing" ICC profiles and JPEG XL metadata that were really
+  there.
+- Fedora's `jxlinfo` (0.11) prints the colour encoding on one line, so the
+  spike's parser now reads both layouts.
+
+### What was run
+
+All of `make-refs`, `roundtrip`, `samples`, `gainmap`, `resize`,
+`tonemap`, `metadata`, `perf` and `html`, in the WSL checkout. A new
+command then compared both platforms' `out` folders:
+`spike compare <other out> --name Windows --other-name Fedora` writes
+`out/compare.md`. It compares:
+
+- the round-trip tables row by row (ΔE, clipping, method, tags, sizes);
+- the text tables by the numbers in them (2% tolerance);
+- `resize.md` and `metadata.md` line by line.
+
+### Results
+
+| Area | Same as Windows? | Difference |
+| --- | --- | --- |
+| Synthetic round trips (196 rows) | Yes, except lossy JPEG XL | Lossy JPEG XL ΔE ITP max differs by up to ±15 (mostly lower on Fedora: ramp 4.5 → 3.5). The rows sit within each other's range, as expected between libjxl versions. |
+| Real samples (70 rows) | Yes, except lossy JPEG XL | **S11 (Display P3) lossy JPEG XL: ΔE max 58 → 119, p99 14 → 51 (LV-23).** S12 ProPhoto lossy: 79 → 126, probably the same cause. S7 lossy: 45 → 55. |
+| Lossless (every format) | Yes | The same ΔE as on Windows. |
+| PNG / AVIF / WebP / JPEG sizes | Yes | PNG 16 bit smaller on the synthetic images (−21%: Fedora's zlib-ng); same within 1% on the samples. AVIF, WebP and JPEG identical. |
+| JPEG XL sizes | Nearly | −4% to +5% (libjxl version). |
+| Orientation | Yes | LV-14 reproduces. On Fedora the "after autorot" JPEG XL also looked wrong, but only because of LV-23: its pixels came back linear (mean 64 instead of 114). The orientation itself is right. |
+| Gain map JPEGs (read, resize, create, convert) | Yes | All numbers match. `uhdrsave` files from small images are 5–6% larger (libultrahdr version). |
+| Resize, tone mapping | Yes | Every line matches. |
+| Metadata | Yes, except one | `uhdrsave` writes the attached XMP with libultrahdr 1.4.0 (LV-21 updated). `uhdrload` still drops it (LV-9). |
+| HEVC HEIF | Yes | Unsupported on both (LV-12). |
+
+The issues found on Windows (LV-1 to LV-22) all reproduce on Fedora, apart
+from the XMP part of LV-21.
+
+### Speed and memory (S13, 20 logical CPUs, WSL2)
+
+| Threads | Mode | Thumbnail AVIF | Full JPEG XL | Gain map JPEG | Total (Windows) | Peak resident | libvips' own high-water mark |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | lazy | 2.44 s | 9.65 s | 2.10 s | **14.2 s** (21.3 s) | 1559 MB | 641 MB |
+| 2 | lazy | 1.37 s | 6.47 s | 1.37 s | 9.2 s (13.2 s) | 1744 MB | 922 MB |
+| 4 | lazy | 0.84 s | 4.86 s | 1.04 s | 6.8 s (9.3 s) | 1798 MB | 1203 MB |
+| 8 | lazy | 0.67 s | 4.47 s | 0.86 s | 6.0 s (7.6 s) | 2125 MB | 643 MB |
+| 20 | lazy | 0.71 s | 4.09 s | 0.80 s | **5.6 s** (7.1 s) | 2187 MB | 858 MB |
+| 1 | memory | 1.65 s | 9.37 s | 1.99 s | 14.0 s (21.0 s) | 1888 MB | 925 MB |
+| 4 | memory | 0.48 s | 4.63 s | 1.01 s | 6.5 s (9.1 s) | 1966 MB | 1228 MB |
+| 20 | memory | 0.34 s | 3.71 s | 0.84 s | 5.3 s (6.9 s) | 2403 MB | 927 MB |
+
+Peak resident is `VmHWM`. `VmPeak` (in `out/perf.md` as "peak commit") is
+virtual size, which isn't comparable with Windows' commit charge.
+
+- **The JPEG XL encode is 40% faster** (9.7 s against 16.7 s on one
+  thread). This is either libjxl 0.11 against 0.13 at the same default
+  effort, or Fedora's GCC build against the MXE cross build; the core's own build will tell.
+  Everything else takes the same time on both.
+- **Resident memory is 0.3–1 GB higher, but libvips' own high-water mark is
+  the same.** The difference is glibc's per-thread malloc arenas holding
+  freed memory. With `MALLOC_ARENA_MAX=2` the peak falls from 1608 to
+  1324 MB (1 thread) and from 2167 to 1650 MB (20 threads), with no change
+  in speed. **The core should limit the arenas on Linux** (or use another
+  allocator); that's to be measured in the core.
+- The output files are the same size, except the JPEG XL (3.4 MB against
+  3.2 MB).
+
+### Checkpoint 5 (open)
+
+Both platforms give the same results, except where the codec library
+versions differ. The report says why for each. The Fedora run also wrote
+`spikes/libvips-check/out/index.html` in the WSL checkout, for a look in
+Chrome on Linux with HDR (through Weaselway):
+
+```sh
+google-chrome ~/dev/light-accretor/spikes/libvips-check/out/index.html
+```

@@ -323,6 +323,9 @@ pub(crate) fn save(img: &VipsImage, c: &Combo, path: &str) -> Result<()> {
         Fmt::Avif => {
             let mut o = VOption::new()
                 .set("compression", rs_vips::enums::ForeignHeifCompression::Av1 as i32)
+                // The same encoder on every platform (Fedora's libheif also
+                // has SVT-AV1 and rav1e).
+                .set("encoder", rs_vips::enums::ForeignHeifEncoder::Aom as i32)
                 .set("lossless", c.lossless)
                 .set("Q", 60);
             if c.enc.tf() != Tf::Linear {
@@ -755,15 +758,40 @@ pub(crate) mod tags {
             .find_map(|l| l.split_once(", ").and_then(|(_, rest)| rest.split_once(", ")).map(|(_, d)| d.trim().to_string()))
             .filter(|_| text.contains("JPEG XL image"))
             .unwrap_or_default();
+        // libjxl 0.12+ prints one field per line; 0.11 (Fedora 45) prints
+        // "Color space: RGB, D65, Rec.2100 primaries, HLG transfer
+        // function, rendering intent: …" on one line.
+        // Custom primaries there run into the transfer function:
+        // "Custom primaries: red(…),  green(…),  blue(…)PQ transfer function".
+        let one_line = field("Color space:").and_then(|cs| {
+            let white = cs.split(", ").nth(1)?.to_string();
+            let before_tf = &cs[..cs.find(" transfer function")?];
+            let (p, t) = match cs.find("Custom primaries: ") {
+                Some(i) => {
+                    let close = before_tf.rfind(')')?;
+                    let p = format!("Custom - {}", before_tf[i + 18..=close].replace("  ", " "));
+                    (p, before_tf[close + 1..].trim().to_string())
+                }
+                None => {
+                    let p = cs.split(", ").find_map(|x| x.strip_suffix(" primaries"))?.to_string();
+                    (p, before_tf.rsplit(", ").next()?.trim().to_string())
+                }
+            };
+            Some(format!("{p} / {t} / {white}"))
+        });
         let colour = match (field("Primaries:"), field("Transfer function:"), field("White point:")) {
             (Some(p), Some(t), Some(w)) => format!("{p} / {t} / {w}"),
-            _ => match text.lines().find(|l| l.contains("ICC profile")) {
-                Some(l) => format!("ICC profile ({})", l.split(',').next().unwrap_or("").trim()),
-                None => "no colour encoding".into(),
+            _ => match (one_line, text.lines().find(|l| l.contains("ICC profile"))) {
+                (Some(c), _) => c,
+                (None, Some(l)) => {
+                    let l = l.trim();
+                    format!("ICC profile ({})", l.strip_prefix("Color space: ").unwrap_or(l).split(',').next().unwrap_or("").trim())
+                }
+                (None, None) => "no colour encoding".into(),
             },
         };
         let mut s = format!("jxlinfo: {depth}; {colour}");
-        if let Some(it) = field("Intensity target:") {
+        if let Some(it) = field("Intensity target:").or_else(|| field("intensity_target:")) {
             s.push_str(&format!("; intensity target {it}"));
         }
         s

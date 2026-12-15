@@ -33,7 +33,11 @@ fn save(img: &VipsImage, path: &Path, keep: i32) -> Result<()> {
         "jpg" => img.jpegsave_with_opts(p, o())?,
         "png" => img.pngsave_with_opts(p, o())?,
         "webp" => img.webpsave_with_opts(p, o())?,
-        "avif" => img.heifsave_with_opts(p, o().set("compression", ForeignHeifCompression::Av1 as i32))?,
+        "avif" => img.heifsave_with_opts(
+            p,
+            o().set("compression", ForeignHeifCompression::Av1 as i32)
+                .set("encoder", rs_vips::enums::ForeignHeifEncoder::Aom as i32),
+        )?,
         "jxl" => img.jxlsave_with_opts(p, o())?,
         e => anyhow::bail!("unknown extension {e}"),
     }
