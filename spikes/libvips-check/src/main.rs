@@ -14,6 +14,7 @@ mod html;
 mod icc;
 mod inspect;
 mod refs;
+mod resizing;
 mod roundtrip;
 mod samples;
 
@@ -55,6 +56,8 @@ enum Command {
     },
     /// Gain map JPEGs: read, resize, create, convert to PQ/HLG
     Gainmap,
+    /// Resizing HDR images: kernels, thumbnail vs resize, fits
+    Resize,
     /// Write out/index.html from out/roundtrip.tsv and out/samples.tsv
     Html,
 }
@@ -79,6 +82,7 @@ fn main() -> Result<()> {
         Command::Roundtrip { only } => roundtrip::run(&out_dir(), &samples_dir(), only.as_deref()),
         Command::Samples { only } => samples::run(&out_dir(), &samples_dir(), only.as_deref()),
         Command::Gainmap => gainmap::run(&out_dir(), &samples_dir()),
+        Command::Resize => resizing::run(&out_dir(), &samples_dir()),
         Command::Html => html::run(&out_dir()),
     };
     Vips::shutdown();

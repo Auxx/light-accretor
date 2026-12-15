@@ -69,6 +69,7 @@ nav a { color: var(--fg); margin-right: 12px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
 figure { margin: 0; font-size: 12px; }
 img.orient { display: block; max-width: 100%; max-height: 240px; }
+img.kernel { display: block; width: 231px; image-rendering: pixelated; }
 </style></head><body>
 <h1>libvips 8.19.0 round trips</h1>
 <p>Open in Chrome on Windows with HDR on. Each result (top) sits on the reference
@@ -100,6 +101,9 @@ just noticeable. <span class="ok">green</span> &lt; 2, <span class="warn">amber<
     let gm_tsv = std::fs::read_to_string(out.join("gainmap.tsv")).unwrap_or_default();
     if !gm_tsv.is_empty() {
         h.push_str("<a href=\"#gainmap\">gain maps</a>");
+    }
+    if out.join("rs/highlights-lanczos3.png").exists() {
+        h.push_str("<a href=\"#kernels\">resize kernels</a>");
     }
     h.push_str("</nav>");
 
@@ -220,6 +224,24 @@ just noticeable. <span class="ok">green</span> &lt; 2, <span class="warn">amber<
                 esc(g(3)),
             );
         }
+    }
+    let kernels = ["nearest", "linear", "cubic", "mitchell", "lanczos2", "lanczos3", "mks2013", "mks2021"];
+    if out.join("rs/highlights-lanczos3.png").exists() {
+        h.push_str(
+            "<h2 id=\"kernels\">Resize kernels around HDR highlights</h2>\
+             <p>An 8×8 square and a 1-pixel line at 10× SDR white on mid grey, shrunk to 0.3 in linear light \
+             with each kernel, shown at 3× with no smoothing (PQ PNGs written by the spike). Look for dark \
+             rings (undershoot, clipped to black in the file) and bright fringes around the highlights.</p>\
+             <figure><img class=\"kernel\" style=\"width:768px\" src=\"rs/highlights-pq.png\" alt=\"original\">\
+             <figcaption class=\"muted\">Original (256×256, shown at 3×)</figcaption></figure><div class=\"grid\">",
+        );
+        for k in kernels {
+            let _ = write!(
+                h,
+                "<figure><img class=\"kernel\" src=\"rs/highlights-{k}.png\" alt=\"{k}\"><figcaption>{k}</figcaption></figure>"
+            );
+        }
+        h.push_str("</div>");
     }
     h.push_str("</body></html>\n");
     let path = out.join("index.html");

@@ -1,6 +1,6 @@
 # libvips Feasibility Report
 
-> Status: **In progress.** Tasks 1–5 done (2026-12-15); Checkpoints 2 and 3
+> Status: **In progress.** Tasks 1–6 done (2026-12-15); Checkpoints 2 and 3
 > (the owner's look in Chrome) are open. Plan:
 > [`2026-12-15-libvips-feasibility.md`](../superpowers/plans/2026-12-15-libvips-feasibility.md).
 
@@ -735,3 +735,112 @@ or on an SDR display** (the base image alone should look like a normal SDR
 picture). libultrahdr's own base images are expected to look dark; ours are
 expected to look normal but with clipped highlights, since there's no tone
 mapping yet.
+
+## Task 6: Resizing HDR images
+
+**Answer:** `resize` on an scRGB float image is correct for HDR with every
+kernel except `nearest`:
+
+- values above SDR white survive;
+- fine detail keeps its average brightness (within 0.1%);
+- the total light is preserved.
+
+The sharp kernels (lanczos3, mks2013, mks2021, cubic, lanczos2) ring
+strongly around bright HDR highlights: next to a 10× highlight they go
+**below black**. **mitchell** rings least short of plain `linear`, and is
+the candidate default for HDR. `thumbnail_image` is not safe for HDR
+inputs. **The core resizes with `resize` (and `extract_area` /
+`smartcrop`) in scRGB, after `autorot`, and uses `thumbnail` only for gain
+map JPEGs (Task 5).**
+
+`resize` (`pwsh scripts/spike.ps1 resize`) writes `out/resize.md`, and
+`out/index.html` gets a "Resize kernels" section.
+
+### Kernels (scRGB float, `resize`)
+
+Test images:
+
+- `detail` from Task 3: 1-px lines 0/1 and 0/4, a 1-px checkerboard
+  0.2/1, a zone plate 0–4;
+- `highlights`: an 8×8 square and a 1-px line at 10× SDR white on a 0.18
+  grey.
+
+Scales 0.5, 0.3 and 0.125.
+
+| Kernel | Detail: change in average brightness | Highlights: peak at 0.5 / 0.3 | Darkest pixel next to a highlight (grey is 0.18) at 0.5 / 0.3 | Below black? |
+| --- | --- | --- | --- | --- |
+| nearest | −100% to +100% (aliasing) | 10 / 10 | 0.18 / 0.18 | no |
+| linear | ±0.1% | 10.0 / 10.0 | 0.18 / 0.18 | no |
+| cubic | 0.0% | 10.2 / 11.4 | −0.17 / −0.16 | **yes** |
+| mitchell | 0.0% | 10.2 / 10.7 | 0.06 / 0.11 | no |
+| lanczos2 | 0.0% | 10.2 / 11.5 | −0.24 / −0.17 | **yes** |
+| lanczos3 | 0.0% | 10.2 / 12.5 | −0.48 / −0.46 | **yes** |
+| mks2013 | 0.0% | 10.8 / 13.5 | −0.46 / −0.74 | **yes** |
+| mks2021 | 0.0% | 10.2 / 12.0 | −0.37 / −0.29 | **yes** |
+
+- No kernel produced NaN or infinite values, and every kernel but
+  `nearest` keeps the total light (energy 0.999–1.000).
+- **Ringing:** around a highlight 10× brighter than its surroundings,
+  every kernel with negative lobes undershoots below zero. The size of the
+  dip scales with the highlight, so it's much worse than in SDR. Saved as
+  PQ, HLG or sRGB, these negative values clip to black, giving dark rings
+  around bright highlights.
+  - `mitchell` stays positive (darkest 0.06 against the grey 0.18) and
+    overshoots little.
+  - `linear` doesn't ring at all, but blurs (at 0.125 the 8×8 square peaks
+    at 5.7 instead of 8.0).
+  - Candidate default for HDR: mitchell; lanczos3 stays an option for SDR.
+    The requirements decide which kernels to offer (an open question in the
+    brief). The visual check is the page's kernel section.
+- **Resizing signal values instead of linear light** (lanczos3, 0.5): the
+  detail quadrants lose 23–95% of their brightness for PQ, 28–88% for HLG,
+  and 14–89% for 8-bit sRGB. Fine detail goes much darker. Resizing must
+  happen in linear light.
+
+### `thumbnail_image` vs `resize`
+
+Each input shrunk to half its width, compared with "decode to scRGB, then
+`resize`":
+
+| Input | `thumbnail_image` default | `linear: true` |
+| --- | --- | --- |
+| scRGB float | **8-bit sRGB**, peak 1.0: HDR clipped | **8-bit sRGB**, peak 1.0 |
+| PQ BT.2020 16 bit (CICP), `detail` | resizes PQ signal values: ΔE ITP mean 107 | correct: 16-bit PQ, ΔE ITP 0.00 |
+| S7 (PQ, cICP) | mean 0.14, max 592 at edges | mean 0.02 (max 482: negative ringing clipped by the PQ re-encode) |
+| S12 ProPhoto 16 bit (CICP 2/2 + ICC) | 16 bit, signal values | **not linear**: CICP 2/2 counts as CICP, and `CICP2scRGB` passes transfer 2 through (LV-4), ΔE ITP mean 0.68 both ways |
+| Float PQ JPEG XL (CICP) | float, signal values | **8-bit sRGB**, broken (peak 0.83, mean 89): `CICP2scRGB` skips the transfer function (LV-2), and the re-encode treats float as depth 8 |
+
+`thumbnail` (from `thumbnail.c`):
+
+- turns anything that isn't CICP into sRGB or B_W, at 8 bit;
+- re-encodes CICP images at 16 bit only if the input was `ushort`;
+- ICC imports always export at depth 8.
+
+It's built for SDR thumbnails. For HDR it only works for 16-bit CICP input
+with `linear: true` (LV-19).
+
+### Fits
+
+Fits made with plain operations on the decoded scRGB image after `autorot`,
+next to the same fits with `thumbnail_image` and `size: down`:
+
+| Fit | S7 3840×2160 | S10 rotated (upright 4080×3072) | S14 24×24 | S14 cropped to 24×12 |
+| --- | --- | --- | --- | --- |
+| Box 1000×1000 | 1000×563 | 1000×753 | 24×24 | 24×12 |
+| Long edge 1000 | 1000×563 | 1000×753 | 24×24 | 24×12 |
+| 25% | 960×540 | 1020×768 | 6×6 | 6×3 |
+| Fill 500×500, crop centre | 500×500 | 500×500 | 24×24 | **24×12** |
+| Fill 500×500, crop attention (`smartcrop`) | 500×500 | 500×500 | 24×24 | **24×12** |
+
+- Both ways give the same sizes. `size: down` (and the plain path's
+  `min(scale, 1)`) never enlarges.
+- `thumbnail` rotates by EXIF orientation *before* applying the box. The
+  plain path has to `autorot` first, as the core will.
+- `smartcrop` with `attention` works on scRGB float (S7: a 300×300 crop
+  around (150, 371) of a 960×540 image).
+- **Open question for the requirements:** when an image is smaller than a
+  "fill" target, both ways return it unchanged (24×12 for 500×500), rather
+  than cropping it to the target's shape (12×12). Which one does the user
+  expect?
+- The plain path's scRGB result still carries the source's CICP fields and
+  ICC profile (LV-13); the core removes them before encoding.

@@ -43,6 +43,7 @@ The repro commands are PowerShell, with the libvips `bin` folder on `PATH`.
 | [LV-16](#lv-16-uhdrsave-from-scrgb-uses-libultrahdrs-fixed-defaults) | Limitation (libultrahdr) | `uhdrsave` | From scRGB: dark Reinhard base, boost fixed at 49×, `max_content_boost` ignored, BT.709 only | Yes (docs; maybe expose SDR + HDR input) |
 | [LV-17](#lv-17-uhdr2scrgb-has-no-display-headroom) | Limitation | `UHDR2scRGB` | Always applies the full boost; no ISO 21496-1 weight for a display headroom | Maybe (feature request) |
 | [LV-18](#lv-18-only-thumbnail-updates-the-gain-map) | Limitation | `resize`, `extract_area`, `autorot`, … | Keep the original gain map; a crop misaligns it | Maybe (docs) |
+| [LV-19](#lv-19-thumbnail-isnt-hdr-safe) | Limitation | `thumbnail` | scRGB input comes back as 8-bit sRGB; float CICP input breaks in linear mode; CICP 2/2 isn't linearised | Maybe (docs; float depth is a bug) |
 | [RV-1](#rv-1-rs-vips-links-only-libvips) | Bug | rs-vips 0.8.0 | Build script doesn't link glib/gobject on Windows | Yes (rs-vips) |
 | [RV-2](#rv-2-rs-vips-set-and-remove-change-shared-images) | Limitation | rs-vips 0.8.0 | `set_*`/`remove` change the image in place, which may be a shared, cached result | Maybe (docs) |
 
@@ -476,6 +477,37 @@ the original `gainmap-data`, and `uhdrsave` writes it unchanged.
 
 **Workaround in the core:** use `thumbnail_image` for gain map JPEGs, or
 apply the same geometry to the gain map and set it as `gainmap` on a copy.
+
+## LV-19: `thumbnail` isn't HDR-safe
+
+**Kind:** Limitation, with one bug. **Found in:** Task 6.
+
+`thumbnail` / `thumbnail_image` (`thumbnail.c`) pick a processing space
+for SDR thumbnails:
+
+- **scRGB float input** (no CICP) is converted with `vips_colourspace` to
+  **8-bit sRGB**, in default and in `linear` mode. HDR is clipped at SDR
+  white.
+- **CICP input, default mode:** resized as signal values (PQ/HLG/sRGB
+  codes). Fine detail darkens by up to 95% for PQ.
+- **CICP input, `linear`:** `CICP2scRGB` → resize → `scRGB2CICP` with
+  `depth = in->BandFmt == USHORT ? 16 : 8`. Correct for 16-bit input
+  (ΔE ITP 0.00). Two problems:
+  - **Float input** (float JPEG XL) hits LV-2 (no transfer function) and is
+    then re-encoded at **8 bit** (bug: depth should follow the input, and
+    float should stay float). Repro: `thumbnail_image` with `linear` on
+    `jxl-float-pq-bt2020-lossless.jxl` from `spike roundtrip` gives
+    `uchar sRGB` with CICP 9/16, peak 0.83.
+  - **CICP 2/2** (custom primaries from `jxlload`, LV-4) counts as CICP, so
+    "linear" mode passes the values through unconverted.
+- **ICC input, `linear`:** `icc_import` → resize → `icc_export` at depth 8,
+  so a 16-bit ICC source comes back 8-bit.
+
+Repro: `spike resize`, section "`thumbnail_image` vs `resize`".
+
+**Workaround in the core:** resize decoded scRGB with `resize`
+(+ `extract_area` / `smartcrop`) after `autorot`. Use `thumbnail` only
+for gain map JPEGs, where it handles the gain map (LV-18).
 
 ## RV-1: rs-vips links only libvips
 

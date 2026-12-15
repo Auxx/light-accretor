@@ -259,15 +259,15 @@ look right on both.
 
 ## Task 6: Resizing HDR images
 
-- [ ] Resize the HDR references in scRGB float with each libvips kernel
+- [x] Resize the HDR references in scRGB float with each libvips kernel
   (`nearest`, `linear`, `cubic`, `mitchell`, `lanczos2`, `lanczos3`,
   `mks2013`, `mks2021`). Check that values above 1.0 survive, that the
   detail pattern doesn't shift in brightness (the gamma-space resize bug),
   and note ringing around bright highlights per kernel.
-- [ ] Compare `thumbnail` (with `linear: true`) against `resize` on an image
+- [x] Compare `thumbnail` (with `linear: true`) against `resize` on an image
   already in scRGB: same result? Does `thumbnail` handle CICP-tagged and
   gain map input correctly, or does it assume sRGB?
-- [ ] Try each fit the vision names: fit inside a box, long edge,
+- [x] Try each fit the vision names: fit inside a box, long edge,
   percentage, fill an exact size and crop (`crop` with `centre` and
   `attention`). Confirm that `size: down` never enlarges.
 
