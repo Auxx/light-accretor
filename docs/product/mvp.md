@@ -1,7 +1,7 @@
 # MVP
 
 > Status: **Approved** by the owner 2026-12-15; implementation in progress
-> (step 1)
+> (step 2)
 
 This document defines the **minimum viable product (MVP)**: the smallest
 release of Light Accretor that delivers the core promise of the
@@ -400,10 +400,10 @@ _(My call for the split.)_
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| 1. Formats and colour | Not started | Feasibility shown by the spike (`spikes/libvips-check`); workarounds in D-1.5 |
-| 2. HDR conversions | Not started | Spike's `colour.rs`, `gainmap.rs`, `tonemap.rs` are the starting point |
-| 3. Sizing | Not started | Fits checked in the spike (report, Task 6) |
-| 4. Metadata | Not started | Field removal checked in the spike (report, Task 8) |
+| 1. Formats and colour | In progress | [REQ-FMT](../requirements/formats.md) drafted, in review; the CLI that checks it in [REQ-CLI](../requirements/cli.md). Feasibility shown by the spike (`spikes/libvips-check`); workarounds in D-1.5 |
+| 2. HDR conversions | In progress | [REQ-HDR](../requirements/hdr.md) drafted, in review; the gain map's resolution settled (full, measured with the spike's `gainmap-res`). Spike's `colour.rs`, `gainmap.rs`, `tonemap.rs` are the starting point |
+| 3. Sizing | In progress | [REQ-SIZE](../requirements/sizing.md) drafted, in review. Fits checked in the spike (report, Task 6) |
+| 4. Metadata | In progress | [REQ-META](../requirements/metadata.md) drafted, in review. Field removal checked in the spike (report, Task 8) |
 | 5. Profiles | Not started | |
 | 6. Batches and results | Not started | |
 | 7. Preview | Not started | Waits for the rendering prototypes |
@@ -439,18 +439,18 @@ Update this section in the same change that implements any part of the MVP.
   profiles are stored and which folders results can be written to.
   _Handling:_ Kinoteka's MSIX findings apply; the Flatpak's file access is
   settled in REQ-PKG.
-- **Gain map quality.** The gain map's resolution and filtering are still
-  open (D-2.6), and the spike's half-resolution map lost a third of the
-  peak. _Handling:_ settled with a measured check in REQ-HDR.
+- **Gain map quality.** The spike's half-resolution map lost a third of the
+  peak. _Handling:_ settled with a measured check in REQ-HDR: the gain map
+  is made at full resolution (REQ-HDR-004).
 
 ## Open questions
 
 - **UI layout** of the batch, profiles and preview: decided at the start of
   step 5 (vision, open questions).
-- **The gain map's resolution and filtering**: for REQ-HDR (D-2.6; brief
-  §7).
 - The pinned codec versions for the Linux build and the packages (brief
   §7) are settled by REQ-REL-002: the Windows build's versions.
+- The gain map's resolution and filtering (D-2.6; brief §7) is settled by
+  REQ-HDR-004: full resolution, no filtering (owner decision, 2026-12-15).
 - The brief's other open questions are settled by this document: kernels
   (mitchell only), the gain map JPEG headroom setting (deferred), HDR JPEG XL
   with custom primaries (converted to BT.2020, area 1), and the packaging
