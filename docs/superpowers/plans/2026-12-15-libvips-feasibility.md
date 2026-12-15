@@ -159,13 +159,13 @@ Windows build of 8.19.0, and which codecs does that build have?
 
 ## Task 2: Inspect the samples
 
-- [ ] Subcommand `inspect <file|folder>`: for each file print the loader
+- [x] Subcommand `inspect <file|folder>`: for each file print the loader
   used, size, bands, band format (`uchar`/`ushort`/`float`),
   interpretation, every metadata field libvips sets (CICP fields, ICC
   profile description, gain map and its metadata, EXIF, XMP, IPTC,
   orientation, `xres`/`yres`), and whether `get_gainmap()` returns an image.
-- [ ] Run it on every sample from Task 0 and put the table in the report.
-- [ ] Note, for each HDR sample, how libvips identifies it as HDR: CICP,
+- [x] Run it on every sample from Task 0 and put the table in the report.
+- [x] Note, for each HDR sample, how libvips identifies it as HDR: CICP,
   an ICC profile, a gain map, or nothing (a sign of a non-compliant file).
 
 Can start without all samples and be re-run as they arrive.

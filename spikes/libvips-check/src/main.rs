@@ -8,6 +8,9 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use rs_vips::{Vips, VipsImage, bindings};
 
+mod icc;
+mod inspect;
+
 #[derive(Parser)]
 #[command(about = "libvips feasibility checks for Light Accretor")]
 struct Cli {
@@ -21,6 +24,15 @@ enum Command {
     Probe,
     /// Load a file and decode every pixel; report the loader or the error
     Load { file: PathBuf },
+    /// Print what libvips sees in each file: format, metadata, gain map
+    Inspect {
+        /// Files or folders (searched recursively)
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Print every metadata field, not only the summary
+        #[arg(long)]
+        all: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -29,6 +41,7 @@ fn main() -> Result<()> {
     let result = match cli.command {
         Command::Probe => probe(),
         Command::Load { file } => load(&file),
+        Command::Inspect { paths, all } => inspect::run(&paths, all),
     };
     Vips::shutdown();
     result
