@@ -1,6 +1,6 @@
 # Core, part 2b: Gain Map JPEGs
 
-> Status: **In progress** (tasks 5 of 5)
+> Status: **Done** (#9)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2a](2026-12-16-core-2a-hdr-results-tone-mapping.md),
 > before [part 3](2026-12-15-core-3-metadata.md). Starts when part 2a is
 > merged.
@@ -205,3 +205,6 @@ report.
 - Gain map JPEG sources in the check (ΔE ITP mean): PQ JPEG XL S5 2.74,
   S8 1.88; HLG AVIF S5 3.88, S8 2.67 (both **Lossy**, default settings);
   SDR PNG 0.00 against the base image.
+- The owner's browser check of the gain map sections passed (2026-12-16).
+- Test times (2026-12-16), whole workspace: Windows 166 s (the check test
+  125 s), Fedora (WSL) 157 s (the check test 109 s).
