@@ -1,6 +1,6 @@
 # Core, part 2b: Gain Map JPEGs
 
-> Status: **In progress** (tasks 4 of 5)
+> Status: **In progress** (tasks 5 of 5)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2a](2026-12-16-core-2a-hdr-results-tone-mapping.md),
 > before [part 3](2026-12-15-core-3-metadata.md). Starts when part 2a is
 > merged.
@@ -196,3 +196,12 @@ report.
   is the size of the source's, and the test asserts that. Changed after red.
 - `thumbnail_image` applies the orientation itself, but S5 and S8 have
   orientation 1, so no test shows it.
+- Task 5: `check` has 195 results, all passing (Windows, release, 111 s).
+  New classes **Gain map**, **Gain map kept** and **Gain map resized**
+  (mean 6.5). A gain map JPEG made from a gain map JPEG keeps the source's
+  own base-image profile, so its tag check looks at the profile's primaries
+  only (REQ-HDR-006). Two existing row-count assertions in `tests/cli.rs`
+  changed for the new JPEG rows of **SDR sources, HDR outputs**.
+- Gain map JPEG sources in the check (ΔE ITP mean): PQ JPEG XL S5 2.74,
+  S8 1.88; HLG AVIF S5 3.88, S8 2.67 (both **Lossy**, default settings);
+  SDR PNG 0.00 against the base image.

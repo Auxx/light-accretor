@@ -27,6 +27,8 @@ pub struct Tags {
     pub bits: Option<u32>,
     /// AVIF: has an `irot` box.
     pub irot: bool,
+    /// JPEG: the gain map's width, height and bands, when the file has one.
+    pub gain_map: Option<(u32, u32, u32)>,
 }
 
 impl Tags {
@@ -85,6 +87,7 @@ fn read_png(bytes: &[u8]) -> Result<Tags, String> {
         icc: info.icc_profile.as_ref().map(|p| p.to_vec()),
         bits: Some(info.bit_depth as u32),
         irot: false,
+        gain_map: None,
     })
 }
 
@@ -188,18 +191,45 @@ fn read_with_libvips(path: &Path, format: Format) -> Result<Tags, String> {
             _ => 32,
         })
     });
+    let gain_map = if format == Format::Jpeg {
+        image.get_gainmap().map(|g| {
+            (
+                g.get_width() as u32,
+                g.get_height() as u32,
+                g.get_bands() as u32,
+            )
+        })
+    } else {
+        None
+    };
     Ok(Tags {
         cicp,
         icc,
         bits,
         irot: false,
+        gain_map,
     })
 }
 
 /// The tags a result should have (REQ-FMT-005, REQ-FMT-009): problems found,
 /// empty when it's right.
 pub fn check(tags: &Tags, r: &Resolved) -> Vec<String> {
+    check_with(tags, r, false)
+}
+
+/// [`check`] for a result that may keep its source's base image's ICC
+/// profile: a gain map JPEG made from a gain map JPEG keeps the source's
+/// own base image, profile included (REQ-HDR-006), so only its primaries are
+/// checked and the profile's bytes are left alone (`keeps_base_profile`).
+pub fn check_with(tags: &Tags, r: &Resolved, keeps_base_profile: bool) -> Vec<String> {
     let mut problems = Vec::new();
+    match (r.gain_map, tags.gain_map) {
+        (true, None) => problems.push("no gain map, expected one".into()),
+        (false, Some((w, h, b))) => {
+            problems.push(format!("a gain map ({w}×{h}, {b} bands), expected none"))
+        }
+        _ => {}
+    }
     let mut want_cicp: Option<(i32, i32, Option<i32>)> = None;
     let mut want_icc: Option<Option<Vec<u8>>> = None; // Some(None): none allowed
     match &r.target {
@@ -251,6 +281,23 @@ pub fn check(tags: &Tags, r: &Resolved) -> Vec<String> {
             problems.push(format!("CICP {}/{}, expected none", got[0], got[1]))
         }
         _ => {}
+    }
+    // REQ-HDR-006: the kept base image's own profile, whatever its bytes.
+    if keeps_base_profile
+        && r.gain_map
+        && let Target::Sdr { primaries } = &r.target
+    {
+        let got = tags
+            .icc
+            .as_deref()
+            .and_then(icc::parse)
+            .and_then(|p| p.standard());
+        if got != Some(*primaries) {
+            problems.push(format!(
+                "the base image's ICC profile has the primaries {got:?}, expected {primaries:?}"
+            ));
+        }
+        want_icc = None;
     }
     match (want_icc, &tags.icc) {
         (Some(None), Some(_)) => problems.push(format!(

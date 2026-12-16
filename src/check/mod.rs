@@ -12,9 +12,11 @@ pub mod tonemap;
 use std::path::{Path, PathBuf};
 
 use rs_vips::enums::BandFormat;
+use rs_vips::voption::{Setter, VOption};
 
 use crate::colour::icc::Standard;
 use crate::encode::{Resolved, Target};
+use crate::hdr::gainmap;
 use crate::hdr::peak::{self, PeakOrigin};
 use crate::process;
 use crate::settings::{Anchor, BitDepth, Fit, Format, HdrHandling, Output, PrimariesSetting};
@@ -122,11 +124,12 @@ pub fn describe(source: &Source) -> Vec<String> {
     if e.gain_map {
         let headroom = vips::double(img, "gainmap-hdr-capacity-max");
         let gm = img.get_gainmap().map(|g| {
+            let bands = g.get_bands();
             format!(
-                "{}×{}, {} bands",
+                "{}×{}, {bands} band{}",
                 g.get_width(),
                 g.get_height(),
-                g.get_bands()
+                if bands == 1 { "" } else { "s" }
             )
         });
         lines.push(format!(
@@ -492,8 +495,10 @@ const S1: Input = Input::Sample("S1", "resolve/pq.png");
 const S2: Input = Input::Sample("S2", "resolve/hlg.png");
 const S3: Input = Input::Sample("S3", "lr/sample.avif");
 const S4: Input = Input::Sample("S4", "lr/sample.jxl");
+const S5: Input = Input::Sample("S5", "lr/sample.jpg");
 const S6: Input = Input::Sample("S6", "lr/sample-sdr.jpg");
 const S7: Input = Input::Sample("S7", "fh.png");
+const S8: Input = Input::Sample("S8", "android.jpg");
 const S10: Input = Input::Sample("S10", "android2.jpg");
 const S10R: Input = Input::Sample("S10", "generated/android2-rotated.jpg");
 const S11: Input = Input::Sample("S11", "lr/sample-sdr2.jpg");
@@ -535,12 +540,24 @@ pub const SECTIONS: &[(&str, &str)] = &[
         "No dark rings around the highlights; on an HDR display the highlights stay above SDR white.",
     ),
     (
+        "Gain map resizing",
+        "The base images look like normal SDR pictures; on an HDR display the results look like their sources, and the crops line up with the bright areas.",
+    ),
+    (
         "PQ ↔ HLG",
         "HDR display: the HLG and PQ results look like their sources (\"expected look\" in the samples README).",
     ),
     (
         "Tone mapping",
         "The SDR results look like normal SDR images: midtones as bright as the source, highlights rolled off rather than clipped flat; knee 0.5 is flatter in the highlights than 0.95.",
+    ),
+    (
+        "Making gain map JPEGs",
+        "The base images look like the tone-mapped SDR results, not darker; on an HDR display each result looks like its source, highlights well above SDR white, with no halos around small bright spots.",
+    ),
+    (
+        "Gain map JPEG sources",
+        "The SDR results look like the source's base image; on an HDR display the PQ, HLG and gain map JPEG results look like the source in Chrome.",
     ),
     (
         "SDR sources, HDR outputs",
@@ -720,6 +737,30 @@ pub fn rows() -> Vec<Row> {
     o.hdr = Some(HdrHandling::Pq);
     add("Resizing HDR", &S7, o);
 
+    // Gain map resizing: S5 and S8 as gain map JPEGs in a box of 400×400 and
+    // filled to 300×300 with each anchor (REQ-SIZE-006).
+    for input in [&S5, &S8] {
+        let mut o = out("box400", Format::Jpeg);
+        o.fit = Fit::Box {
+            width: Some(400),
+            height: Some(400),
+        };
+        add("Gain map resizing", input, o);
+        for (name, anchor) in [
+            ("left", Anchor::Left),
+            ("centre", Anchor::Centre),
+            ("right", Anchor::Right),
+        ] {
+            let mut o = out(&format!("fill300-{name}"), Format::Jpeg);
+            o.fit = Fit::Fill {
+                width: 300,
+                height: 300,
+            };
+            o.anchor = anchor;
+            add("Gain map resizing", input, o);
+        }
+    }
+
     // PQ ↔ HLG: PNG, AVIF and JPEG XL with HLG and with PQ; S13 (36 MP) with
     // a long edge of 2000 (REQ-HDR-002).
     for input in [&S1, &S2, &S3, &S4, &S7, &S13] {
@@ -781,8 +822,59 @@ pub fn rows() -> Vec<Row> {
         }
     }
 
+    // Making gain map JPEGs: the HDR sources and references with the default
+    // settings (a gain map JPEG, REQ-HDR-004). The references stand for HDR
+    // sources.
+    let inputs = [
+        S1.clone(),
+        S2.clone(),
+        S3.clone(),
+        S4.clone(),
+        S7.clone(),
+        S13.clone(),
+        Input::Reference("ramp"),
+        Input::Reference("patches"),
+        Input::Reference("highlights"),
+    ];
+    for input in inputs {
+        v.push(Row {
+            section: "Making gain map JPEGs",
+            output: out("gain-map-jpeg", Format::Jpeg),
+            beside: None,
+            hdr_reference: matches!(input, Input::Reference(_)),
+            input,
+        });
+    }
+
+    // Gain map JPEG sources: PQ JPEG XL, HLG AVIF, a gain map JPEG at its own
+    // size, and the SDR results (REQ-HDR-005 to 007).
+    for input in [&S5, &S8] {
+        let mut outputs = Vec::new();
+        for (name, format, hdr) in [
+            ("pq-jxl", Format::JpegXl, Some(HdrHandling::Pq)),
+            ("hlg-avif", Format::Avif, Some(HdrHandling::Hlg)),
+            ("gain-map-jpeg", Format::Jpeg, None),
+            ("sdr-png", Format::Png, Some(HdrHandling::Sdr)),
+            ("sdr-jpeg", Format::Jpeg, Some(HdrHandling::Sdr)),
+        ] {
+            let mut o = out(name, format);
+            o.hdr = hdr;
+            outputs.push(o);
+        }
+        for output in outputs {
+            v.push(Row {
+                section: "Gain map JPEG sources",
+                input: input.clone(),
+                output,
+                beside: None,
+                hdr_reference: false,
+            });
+        }
+    }
+
     // SDR sources, HDR outputs: each format's default HDR handling stays
-    // SDR (REQ-HDR-001); the JPEG rows come with the gain map JPEG (part 2b).
+    // SDR (REQ-HDR-001); the JPEG rows give plain SDR JPEGs without a gain map
+    // (AC-HDR-001.2).
     let mut add = |section: &'static str, input: &Input, output: Output| {
         v.push(Row {
             section,
@@ -793,7 +885,7 @@ pub fn rows() -> Vec<Row> {
         });
     };
     for input in [&S10, &S14] {
-        for f in [Format::Png, Format::Avif, Format::JpegXl, Format::Webp] {
+        for f in Format::ALL {
             add(
                 "SDR sources, HDR outputs",
                 input,
@@ -936,9 +1028,8 @@ fn run_row(
     }
     r.file = Some(file);
     (r.width, r.height, r.bytes) = (w, h, bytes.len() as u64);
-    let expected = match peak_for(&resolved, opened, peaks)
-        .and_then(|peak| expected_tone_mapped(&opened.working, &row.output, &resolved, peak))
-    {
+    let from_gain_map = opened.source.as_ref().filter(|s| s.encoding.gain_map);
+    let expected = match expected_of_row(&resolved, row, opened, peaks) {
         Ok(e) => e,
         Err(e) => {
             r.evaluation
@@ -952,18 +1043,201 @@ fn run_row(
             opened.working.width() as u32,
             opened.working.height() as u32,
         );
-    let class = Class::of(
-        &resolved,
-        opened.source.as_ref().map(|s| &s.encoding),
-        resized,
-    );
-    r.evaluation = evaluate(&path, &resolved, &expected, class);
+    r.evaluation = if resolved.gain_map {
+        // A gain map JPEG is checked through its HDR rendition (REQ-HDR-004,
+        // REQ-HDR-006, REQ-SIZE-006).
+        let class = match (from_gain_map, row.output.fit) {
+            (Some(_), Fit::None) => Class::GainMapKept,
+            (Some(_), _) => Class::GainMapResized,
+            (None, _) => Class::GainMap {
+                reference: opened.source.is_none(),
+            },
+        };
+        evaluate_gain_map(&path, &resolved, &expected, class, from_gain_map.is_some())
+    } else {
+        let class = Class::of(
+            &resolved,
+            opened.source.as_ref().map(|s| &s.encoding),
+            resized,
+        );
+        evaluate(&path, &resolved, &expected, class)
+    };
     r.reference_file = reference_file(row, opened, &resolved, &expected, out).ok();
     if let Some(beside) = &row.beside {
         r.beside_file = beside_file(beside, &row.output, samples, out).ok();
     }
     r.resolved = Some(resolved);
     r
+}
+
+/// What a row's result should hold. For a gain map JPEG source that is its
+/// HDR rendition (REQ-HDR-005) for a PQ or HLG result, and the source's
+/// `UHDR2scRGB` rendition sized as the output says for a gain map JPEG
+/// result (REQ-SIZE-006). A gain map JPEG made from an HDR source is checked
+/// against that source as it is (clipped to Display P3 by the comparison).
+fn expected_of_row(
+    resolved: &Resolved,
+    row: &Row,
+    opened: &Opened,
+    peaks: &process::SourceCache,
+) -> Result<Expected> {
+    let from_gain_map = opened.source.as_ref().filter(|s| s.encoding.gain_map);
+    match from_gain_map {
+        Some(s) if resolved.gain_map => Ok(Expected {
+            reference: libvips_rendition_sized(s, &row.output)?,
+            alpha: None,
+        }),
+        Some(s) if matches!(resolved.target, Target::Hdr { .. }) => {
+            expected(&gainmap::rendition(s)?, &row.output)
+        }
+        None if resolved.gain_map => expected(&opened.working, &row.output),
+        _ => peak_for(resolved, opened, peaks)
+            .and_then(|peak| expected_tone_mapped(&opened.working, &row.output, resolved, peak)),
+    }
+}
+
+/// A gain map JPEG source's `UHDR2scRGB` rendition (libvips' own, D-2.7)
+/// resized and cropped as the output's plan says, in linear light.
+/// Orientation isn't applied: the samples' is 1.
+fn libvips_rendition_sized(source: &Source, output: &Output) -> Result<Reference> {
+    let image = source.image.UHDR2scRGB()?;
+    let (w, h) = (image.get_width(), image.get_height());
+    let plan = sizing::plan(w as u32, h as u32, output.fit, output.anchor);
+    let mut sized = if plan.scaled == (w as u32, h as u32) {
+        image
+    } else {
+        image.resize_with_opts(
+            plan.scaled.0 as f64 / w as f64,
+            VOption::new().set("vscale", plan.scaled.1 as f64 / h as f64),
+        )?
+    };
+    if let Some((x, y, cw, ch)) = plan.crop {
+        sized = sized.extract_area(x as i32, y as i32, cw as i32, ch as i32)?;
+    }
+    Ok(Reference {
+        name: "expected".into(),
+        width: sized.get_width() as usize,
+        height: sized.get_height() as usize,
+        data: vips::floats(&sized)?,
+    })
+}
+
+/// The largest max(R,G,B) of `data` after `clip`, on all cores.
+fn brightest(data: &[f32], clip: &Clip) -> f64 {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let per = (data.len() / 3).div_ceil(threads).max(1) * 3;
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = data
+            .chunks(per)
+            .map(|part| {
+                scope.spawn(move || {
+                    part.as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|p| {
+                            let c = clip.apply([p[0] as f64, p[1] as f64, p[2] as f64]);
+                            c[0].max(c[1]).max(c[2])
+                        })
+                        .fold(0.0, f64::max)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or(0.0))
+            .fold(0.0, f64::max)
+    })
+}
+
+/// Checks a gain map JPEG result: its tags, and its HDR rendition (libvips'
+/// `UHDR2scRGB`) against `expected` within `class`. A gain map JPEG made from
+/// a gain map JPEG (`from_gain_map`) is compared as it is; one made from an
+/// HDR source against the source clipped to Display P3 (negatives to 0), and
+/// it must have a 3-band gain map at the image's full size (REQ-HDR-004,
+/// D-2.6).
+pub fn evaluate_gain_map(
+    path: &Path,
+    resolved: &Resolved,
+    expected: &Expected,
+    class: Class,
+    from_gain_map: bool,
+) -> Evaluation {
+    let mut ev = Evaluation {
+        class: Some(class),
+        ..Evaluation::default()
+    };
+    let r = &expected.reference;
+    match tags::read(path, resolved.format) {
+        Ok(t) => {
+            // REQ-HDR-006: a gain map JPEG made from a gain map JPEG keeps
+            // the source's own base image and its profile.
+            ev.problems
+                .extend(tags::check_with(&t, resolved, from_gain_map));
+            if !from_gain_map
+                && let Some(gm) = t.gain_map
+                && gm != (r.width as u32, r.height as u32, 3)
+            {
+                ev.problems.push(format!(
+                    "the gain map is {}×{} with {} bands, expected {}×{} with 3",
+                    gm.0, gm.1, gm.2, r.width, r.height
+                ));
+            }
+            ev.tags = Some(t);
+        }
+        Err(e) => ev.problems.push(format!("tags: {e}")),
+    }
+    let got = match rs_vips::VipsImage::new_from_file(path)
+        .and_then(|i| i.UHDR2scRGB())
+        .map_err(Error::from)
+        .and_then(|i| {
+            let size = (i.get_width() as usize, i.get_height() as usize);
+            vips::floats(&i).map(|d| (size, d))
+        }) {
+        Ok(g) => g,
+        Err(e) => {
+            ev.problems.push(format!("decoding the result: {e}"));
+            return ev;
+        }
+    };
+    let ((width, height), got) = got;
+    if (width, height) != (r.width, r.height) {
+        ev.problems.push(format!(
+            "size {width}×{height}, expected {}×{}",
+            r.width, r.height
+        ));
+        return ev;
+    }
+    let clip = if from_gain_map {
+        Clip::None
+    } else {
+        // Display P3, without its negatives (the Gain map class).
+        let p3 = Standard::DisplayP3.primaries();
+        Clip::Range {
+            to: crate::colour::convert(&crate::colour::BT709, &p3),
+            back: crate::colour::convert(&p3, &crate::colour::BT709),
+            max: f64::INFINITY,
+        }
+    };
+    match compare::compare(&r.data, &got, r.width, &clip, None) {
+        Ok(mut s) => {
+            if class == (Class::GainMap { reference: false }) {
+                let source = brightest(&r.data, &clip);
+                if source > 0.0 {
+                    s.peak_kept = Some(brightest(&got, &Clip::None) / source);
+                }
+            }
+            if !class.passes(&s) {
+                ev.problems.push(format!(
+                    "{s} is outside the {} limit ({})",
+                    class.name(),
+                    class.limit_text()
+                ));
+            }
+            ev.stats = Some(s);
+        }
+        Err(e) => ev.problems.push(e),
+    }
+    ev
 }
 
 /// The source's peak (× SDR white) for a tone-mapped result, as the core
@@ -994,7 +1268,7 @@ fn reference_file(
     out: &Path,
 ) -> Result<String> {
     if let (Some(s), Input::Sample(_, file)) = (&opened.source, &row.input)
-        && !s.encoding.is_hdr()
+        && (!s.encoding.is_hdr() || s.encoding.gain_map)
         && row.output.fit == Fit::None
     {
         let name = format!("references/{}", file.replace('/', "-"));

@@ -102,6 +102,9 @@ pub struct Stats {
     pub worst: Option<(usize, usize, Rgb, Rgb)>,
     /// Pixels compared.
     pub pixels: usize,
+    /// The brightest max(R,G,B) of the result over the expected image's
+    /// (the **Gain map** class's peak kept); `None` where it isn't measured.
+    pub peak_kept: Option<f64>,
 }
 
 impl fmt::Display for Stats {
@@ -110,7 +113,11 @@ impl fmt::Display for Stats {
             f,
             "ΔE ITP max {:.2}, p99 {:.2}, mean {:.3} (pixels of at least 1 nit; all pixels: p99 {:.2}, mean {:.3})",
             self.max, self.p99_bright, self.mean_bright, self.p99, self.mean
-        )
+        )?;
+        if let Some(p) = self.peak_kept {
+            write!(f, "; peak kept {p:.3}")?;
+        }
+        Ok(())
     }
 }
 
@@ -238,6 +245,10 @@ pub fn compare(
 pub const LOSSY_P99: f64 = 35.0;
 pub const LOSSY_MEAN: f64 = 8.0;
 
+/// The least share of the source's brightest value a gain map JPEG's HDR
+/// rendition keeps (REQ-HDR-004).
+pub const PEAK_KEPT: f64 = 0.9;
+
 /// The classes of "How conversions are checked" and their limits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Class {
@@ -253,6 +264,17 @@ pub enum Class {
         deep: bool,
     },
     Lossy,
+    /// The HDR rendition of a gain map JPEG the core made, against the
+    /// source clipped to Display P3: for the synthetic references (`reference`)
+    /// max 5 and mean 1.0, for samples mean 5.5 and the peak kept at least
+    /// 0.9 (REQ-HDR-004).
+    GainMap {
+        reference: bool,
+    },
+    /// A gain map JPEG re-encoded at its own size: mean 4.0 (REQ-HDR-006).
+    GainMapKept,
+    /// A gain map JPEG resized with its gain map: mean 6.5 (REQ-SIZE-006).
+    GainMapResized,
     /// A limit set by a criterion itself: max (if any), mean.
     Custom {
         max: Option<f64>,
@@ -322,6 +344,10 @@ impl Class {
             Class::Icc { deep: true } => (Some(6.0), None, 0.7),
             Class::Icc { deep: false } => (Some(10.0), None, 1.5),
             Class::Lossy => (None, Some(LOSSY_P99), LOSSY_MEAN),
+            Class::GainMap { reference: true } => (Some(5.0), None, 1.0),
+            Class::GainMap { reference: false } => (None, None, 5.5),
+            Class::GainMapKept => (None, None, 4.0),
+            Class::GainMapResized => (None, None, 6.5),
             Class::Custom { max, mean } => (max, None, mean),
         }
     }
@@ -331,7 +357,12 @@ impl Class {
     /// one 8-bit step is ΔE ITP 7–25.
     pub fn passes(self, s: &Stats) -> bool {
         let (max, p99, mean) = self.limits();
-        max.is_none_or(|m| s.max <= m)
+        // The Gain map class's samples must also keep the source's peak.
+        let peak = match self {
+            Class::GainMap { reference: false } => s.peak_kept.is_some_and(|p| p >= PEAK_KEPT),
+            _ => true,
+        };
+        peak && max.is_none_or(|m| s.max <= m)
             && p99.is_none_or(|p| s.p99_bright <= p)
             && s.mean_bright <= mean
     }
@@ -346,6 +377,9 @@ impl Class {
             Class::Icc { deep: true } => "ICC (10 bit or more)".into(),
             Class::Icc { deep: false } => "ICC (8 bit)".into(),
             Class::Lossy => "Lossy".into(),
+            Class::GainMap { .. } => "Gain map".into(),
+            Class::GainMapKept => "Gain map kept".into(),
+            Class::GainMapResized => "Gain map resized".into(),
             Class::Custom { .. } => "criterion's own".into(),
         }
     }
@@ -360,6 +394,9 @@ impl Class {
             parts.push(format!("p99 {p}"));
         }
         parts.push(format!("mean {mean}"));
+        if self == (Class::GainMap { reference: false }) {
+            parts.push(format!("peak kept at least {PEAK_KEPT}"));
+        }
         parts.join(", ")
     }
 }
@@ -375,6 +412,42 @@ mod tests {
         assert_eq!(s.max, 0.0);
         assert_eq!(s.mean, 0.0);
         assert!(Class::Exact.passes(&s));
+    }
+
+    fn stats(max: f64, mean: f64, peak_kept: Option<f64>) -> Stats {
+        Stats {
+            max,
+            mean,
+            mean_bright: mean,
+            peak_kept,
+            ..Stats::default()
+        }
+    }
+
+    /// The Gain map class (hdr.md): references max 5, mean 1.0; samples mean
+    /// 5.5 and the peak kept at least 0.9.
+    #[test]
+    fn gain_map_class_limits_and_peak_rule() {
+        let refs = Class::GainMap { reference: true };
+        assert!(refs.passes(&stats(5.0, 1.0, None)));
+        assert!(!refs.passes(&stats(5.1, 0.5, None)), "max");
+        assert!(!refs.passes(&stats(3.0, 1.1, None)), "mean");
+        let samples = Class::GainMap { reference: false };
+        assert!(samples.passes(&stats(30.0, 5.5, Some(0.9))), "no max");
+        assert!(!samples.passes(&stats(1.0, 5.6, Some(1.0))), "mean");
+        assert!(!samples.passes(&stats(1.0, 1.0, Some(0.89))), "peak");
+        assert!(!samples.passes(&stats(1.0, 1.0, None)), "peak not measured");
+        assert!(samples.name().contains("Gain map"));
+        assert!(samples.limit_text().contains("5.5"));
+    }
+
+    #[test]
+    fn gain_map_kept_and_resized_limits() {
+        assert!(Class::GainMapKept.passes(&stats(99.0, 4.0, None)));
+        assert!(!Class::GainMapKept.passes(&stats(1.0, 4.1, None)));
+        assert!(Class::GainMapResized.passes(&stats(99.0, 6.5, None)));
+        assert!(!Class::GainMapResized.passes(&stats(1.0, 6.6, None)));
+        assert_ne!(Class::GainMapKept.name(), Class::GainMapResized.name());
     }
 
     #[test]
