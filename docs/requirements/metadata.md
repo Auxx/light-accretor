@@ -32,7 +32,7 @@ area 4):
 
 | Kind | **Keep all** | **Keep all but GPS** | **Remove all** |
 | --- | --- | --- | --- |
-| EXIF | kept, without its thumbnail | kept, without GPS and its thumbnail | only the resolution, when the result has a DPI and isn't a PNG (REQ-META-006), with orientation 1 |
+| EXIF | kept, without its thumbnail | kept, without GPS and its thumbnail | only the resolution, when the result has a DPI and isn't a PNG (REQ-META-006), with orientation 1 and the technical tags libvips adds (REQ-META-004) |
 | XMP | kept, cleaned (REQ-META-007) | kept, cleaned, without GPS | none; a gain map JPEG keeps only its own gain map XMP |
 | IPTC | kept in JPEG results; other formats can't hold it (D-3.2) | the same | none |
 | Colour metadata (ICC profile, CICP) | the result's own (REQ-FMT-005), never the source's | the same | the same |
@@ -96,7 +96,12 @@ schema (`exif:GPS…`). (Owner decision, 2026-12-15, for XMP.)
 metadata (REQ-FMT-005), its DPI (REQ-META-006) and, in a gain map JPEG, the
 gain map's own metadata (REQ-META-008). For DPI in formats other than PNG,
 EXIF is cut down to the resolution alone (D-3.2, LV-22); libvips adds the
-orientation, which is 1 (REQ-META-005).
+orientation, which is 1 (REQ-META-005), and the tags its EXIF writer
+always adds, which describe the image's encoding and carry nothing
+personal: `YCbCrPositioning`, `ExifVersion`, `ComponentsConfiguration`,
+`FlashpixVersion`, `ColorSpace` (REQ-META-007), `PixelXDimension` and
+`PixelYDimension`. (Owner decision, 2026-12-16: allowed rather than removed
+from the finished file.)
 
 **Acceptance criteria**
 
@@ -104,7 +109,8 @@ orientation, which is 1 (REQ-META-005).
   has no GPS, no XMP, no IPTC, and no camera make, model or capture date.
 - **AC-META-004.2** S6 (240 DPI) written with **Remove all** as JPEG, AVIF,
   JPEG XL and WebP has EXIF with only `XResolution`, `YResolution`,
-  `ResolutionUnit` and `Orientation` 1, and reads back as 240 DPI; written as
+  `ResolutionUnit`, `Orientation` 1 and the technical tags listed above,
+  and reads back as 240 DPI; written as
   PNG it has no EXIF and a `pHYs` chunk for 240 DPI.
 - **AC-META-004.3** S14 (no DPI, no metadata) written with **Remove all** as
   JPEG, AVIF, JPEG XL and WebP has no EXIF at all.
@@ -148,9 +154,11 @@ DPI.
 **Writing it:** a PNG result gets a `pHYs` chunk (in pixels per metre,
 rounded); the other formats get the EXIF resolution in inches, even with
 **Remove all** (D-3.2, LV-22). A result with no DPI (the setting is empty
-and the source has none) has no EXIF resolution; a PNG result gets 72 DPI,
-because libvips always writes `pHYs` and would otherwise write its default
-of 25.4 DPI. _(My call.)_
+and the source has none) has no EXIF resolution when it has no EXIF; a PNG
+result gets 72 DPI, because libvips always writes `pHYs` and would otherwise
+write its default of 25.4 DPI. _(My call.)_ A result that keeps the source's
+EXIF gets 72 DPI too, because libvips always writes the EXIF resolution.
+(Owner decision, 2026-12-16.)
 
 **Acceptance criteria**
 
@@ -160,8 +168,9 @@ of 25.4 DPI. _(My call.)_
   format and with every preset (PNG within 0.1 DPI of 300, from 11811 pixels
   per metre), and the same pixels as with DPI 72.
 - **AC-META-006.3** S14 and S3 (no DPI) with the setting empty give a PNG
-  with 72 DPI and JPEG, AVIF, JPEG XL and WebP results without an EXIF
-  resolution.
+  with 72 DPI; their JPEG, AVIF, JPEG XL and WebP results have no EXIF
+  resolution when they have no EXIF (S14 with every preset, S3 with
+  **Remove all**) and 72 DPI when they keep S3's EXIF.
 - **AC-META-006.4** A WebP and an AVIF written by the core at 300 DPI, read
   back as sources, have 300 DPI (the core reads the EXIF resolution that
   libvips' loaders ignore).
