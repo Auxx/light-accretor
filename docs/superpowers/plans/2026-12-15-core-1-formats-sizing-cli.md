@@ -127,7 +127,7 @@ change while building.)_
 ### Task 7: Wrap-up
 
 - [x] `cargo fmt`, Clippy with `-D warnings`, tests on Windows and Fedora.
-- [ ] Owner's browser check of the `check` page for this pull request's
+- [x] Owner's browser check of the `check` page for this pull request's
   sections (formats, colour primaries, repaired HDR PNGs, custom primaries,
   transparency, orientation, fits, resizing HDR).
 - [x] MVP implementation status: areas 1 and 3 (and the CLI) updated.
@@ -137,8 +137,8 @@ change while building.)_
 ## Notes from part 1
 
 - **Done on Windows, Ubuntu (PR checks) and Fedora 45 (WSL 2)**
-  (2026-12-16): every test passes, the `check` profile's 92 rows pass. The
-  owner's browser check is still open.
+    (2026-12-16): every test passes, the `check` profile's 92 rows pass. The
+  owner's browser check passed on Windows with HDR on and off (2026-12-16).
 - **Fedora found a race:** with 20 threads, a test that made a libvips image
   before calling `init()` crashed while another test thread was still
   starting libvips (SIGSEGV in `vips_object_set_from_string`). The core's

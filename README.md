@@ -68,7 +68,8 @@ cargo run --bin light-accretor-cli -- check --out out/check
 ```
 
 `check` writes every result of the test profile with `report.md` and
-`index.html`, the page for the browser check (MVP exit criterion 3).
+`index.html`, the page for the browser check (MVP exit criterion 3). `out/`
+is ignored by git.
 
 ### Upgrading libvips
 
