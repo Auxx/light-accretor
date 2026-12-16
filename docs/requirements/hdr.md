@@ -274,9 +274,11 @@ and the colour primaries settings don't apply.
 
 - **AC-HDR-006.1** S5 and S8 written as gain map JPEGs at their own size pass
   the **Gain map kept** check.
-- **AC-HDR-006.2** S8's result has a 1-band gain map at a quarter of the
-  image's size, and S5's a 3-band one at full size, with the same
-  `max-content-boost` and `hdr-capacity-max` as the source.
+- **AC-HDR-006.2** S8's result has a 1-band gain map the size of the
+  source's (505×505, about a quarter of the image's), and S5's a 3-band one
+  at full size, with the same `max-content-boost` and `hdr-capacity-max` as
+  the source. (Owner decision, 2026-12-16: S8's gain map is 1/4.5 of the
+  image, not a quarter.)
 
 ## REQ-HDR-007: Gain map JPEG → SDR
 

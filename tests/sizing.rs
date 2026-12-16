@@ -1,13 +1,15 @@
 //! REQ-SIZE: sizing (docs/requirements/sizing.md). Tests are named after
 //! the acceptance criteria they prove.
 //!
-//! Waiting for part 2 (REQ-HDR): REQ-SIZE-006, resizing gain map JPEGs.
+//! Waiting for part 2b, task 4: AC-SIZE-006.1 to 006.3 (resizing gain map
+//! JPEGs into gain map JPEGs).
 
 mod common;
 
 use common::*;
 use light_accretor::check::{self, Class, refs};
-use light_accretor::settings::{Anchor, Fit, Format, HdrHandling, Output};
+use light_accretor::hdr::gainmap;
+use light_accretor::settings::{Anchor, BitDepth, Fit, Format, HdrHandling, Output};
 use light_accretor::sizing::{self, plan};
 use light_accretor::source::Working;
 use light_accretor::{Error, process, vips};
@@ -456,6 +458,178 @@ fn ac_size_005_2_s14_keeps_its_alpha_shape() {
         assert!(
             p[..3].iter().all(|v| *v <= 2),
             "an icon pixel isn't black: {p:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------- REQ-SIZE-006
+
+#[test]
+fn ac_size_006_4_other_results_of_a_gain_map_jpeg_resize_its_rendition_with_mitchell() {
+    let s = open("lr/sample.jpg");
+    let mut o = output("pq-400", Format::Avif);
+    o.hdr = Some(HdrHandling::Pq);
+    o.lossless = true;
+    o.bit_depth = BitDepth::Bits(12);
+    o.fit = Fit::Box {
+        width: Some(400),
+        height: Some(400),
+    };
+    let dir = temp();
+    let r = write(&s, &s.decode().unwrap(), &o, dir.path());
+    assert_eq!((r.width, r.height), (400, 225));
+    assert_eq!(r.resolved.depth, 12);
+
+    // The core's own HDR rendition at full boost, resized by `resize` and
+    // mitchell (not `thumbnail_image`'s lanczos3).
+    let rendition = gainmap::rendition(&s).unwrap();
+    let expected = check::expected(&rendition, &o).unwrap();
+    assert_eq!(
+        (expected.reference.width, expected.reference.height),
+        (400, 225)
+    );
+    let class = class(&r.resolved, &s.encoding, true);
+    assert!(matches!(class, Class::Bit12), "{class:?}");
+    assert_passes(
+        "S5 as PQ AVIF at 400×400",
+        &r.path,
+        &r.resolved,
+        &expected,
+        class,
+    );
+}
+
+/// What `gain_map_result` found; `_dir` keeps the result file in place.
+struct GainMapResult {
+    _dir: tempfile::TempDir,
+    result: VipsImage,
+    source: VipsImage,
+    written: (u32, u32),
+    expected: VipsImage,
+}
+
+/// Writes `file` as a gain map JPEG with `fit` and `anchor`; the result, the
+/// planned size and the source's HDR rendition (`UHDR2scRGB`) resized and
+/// cropped the same way, as the feasibility check measured it.
+fn gain_map_result(file: &str, fit: Fit, anchor: Anchor) -> GainMapResult {
+    let s = open(file);
+    let mut o = output("gm", Format::Jpeg);
+    o.hdr = Some(HdrHandling::GainMap);
+    o.fit = fit;
+    o.anchor = anchor;
+    let dir = temp();
+    let p = write(&s, &s.decode().unwrap(), &o, dir.path());
+    assert!(p.resolved.gain_map, "{file}");
+    let result = VipsImage::new_from_file(p.path.to_str().unwrap()).unwrap();
+    let (w, h) = (s.image.get_width(), s.image.get_height());
+    let pl = plan(w as u32, h as u32, fit, anchor);
+    let hdr = s.image.UHDR2scRGB().unwrap();
+    let mut expected = hdr
+        .resize_with_opts(
+            pl.scaled.0 as f64 / w as f64,
+            VOption::new().set("vscale", pl.scaled.1 as f64 / h as f64),
+        )
+        .unwrap();
+    assert_eq!(
+        (expected.get_width() as u32, expected.get_height() as u32),
+        pl.scaled
+    );
+    if let Some((x, y, cw, ch)) = pl.crop {
+        expected = expected
+            .extract_area(x as i32, y as i32, cw as i32, ch as i32)
+            .unwrap();
+    }
+    GainMapResult {
+        _dir: dir,
+        result,
+        source: s.image.copy().unwrap(),
+        written: (p.width, p.height),
+        expected,
+    }
+}
+
+fn box_400() -> Fit {
+    bx(Some(400), Some(400))
+}
+
+#[test]
+fn ac_size_006_1_gain_map_jpegs_are_resized_with_their_gain_maps() {
+    for (file, size, gm_size) in [
+        ("lr/sample.jpg", (400, 225), (400, 225)),
+        ("android.jpg", (400, 400), (89, 89)),
+    ] {
+        let GainMapResult {
+            result,
+            source,
+            written,
+            ..
+        } = gain_map_result(file, box_400(), Anchor::Centre);
+        assert_eq!(written, size, "{file}: planned size");
+        assert_eq!(
+            (result.get_width() as u32, result.get_height() as u32),
+            size,
+            "{file}"
+        );
+        let gm = result
+            .get_gainmap()
+            .unwrap_or_else(|| panic!("{file}: no gain map"));
+        let (gw, gh) = (gm.get_width(), gm.get_height());
+        assert!(
+            (gw - gm_size.0).abs() <= 1 && (gh - gm_size.1).abs() <= 1,
+            "{file}: the gain map is {gw}×{gh}, expected {gm_size:?} within a pixel"
+        );
+        // The same factor as the image, within a pixel.
+        let own = source.get_gainmap().unwrap();
+        let f = result.get_width() as f64 / source.get_width() as f64;
+        assert!(
+            (gw as f64 - own.get_width() as f64 * f).abs() <= 1.0,
+            "{file}: {gw} for {} × {f}",
+            own.get_width()
+        );
+    }
+}
+
+fn assert_hdr_matches(what: &str, result: &VipsImage, expected: &VipsImage, limit: f64) {
+    let (w, h) = (result.get_width(), result.get_height());
+    assert_eq!(
+        (expected.get_width(), expected.get_height()),
+        (w, h),
+        "{what}"
+    );
+    let st = stats(
+        &vips::floats(&result.UHDR2scRGB().unwrap()).unwrap(),
+        &vips::floats(expected).unwrap(),
+        w as usize,
+    );
+    println!("{what}: {st}");
+    assert!(st.mean <= limit, "{what}: mean over {limit}: {st}");
+}
+
+#[test]
+fn ac_size_006_2_the_hdr_rendition_of_a_resized_gain_map_jpeg_matches_the_sources_resized() {
+    for file in ["lr/sample.jpg", "android.jpg"] {
+        let GainMapResult {
+            result, expected, ..
+        } = gain_map_result(file, box_400(), Anchor::Centre);
+        assert_hdr_matches(&format!("AC-SIZE-006.2 {file}"), &result, &expected, 6.5);
+    }
+}
+
+#[test]
+fn ac_size_006_3_a_filled_gain_map_jpeg_is_cropped_with_its_gain_map() {
+    for anchor in [Anchor::Left, Anchor::Centre, Anchor::Right] {
+        let GainMapResult {
+            result,
+            written,
+            expected,
+            ..
+        } = gain_map_result("lr/sample.jpg", fill(300, 300), anchor);
+        assert_eq!(written, (300, 300), "{anchor:?}");
+        assert_hdr_matches(
+            &format!("AC-SIZE-006.3 S5 {anchor:?}"),
+            &result,
+            &expected,
+            6.5,
         );
     }
 }

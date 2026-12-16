@@ -17,6 +17,7 @@ use rs_vips::voption::{Setter, VOption};
 use crate::colour::icc::{self, Standard};
 use crate::colour::{self};
 use crate::hdr::light;
+use crate::hdr::make_gainmap;
 use crate::hdr::tonemap::{KneeCurve, tone_map};
 use crate::settings::{BitDepth, Format, HdrHandling, Output, PrimariesSetting};
 use crate::source::{ColourPrimaries, Encoding, Kept, Working, parallel_pixels, profile_to_scrgb};
@@ -84,6 +85,9 @@ pub struct Resolved {
     /// The knee (× SDR white) when the result is the tone-mapped SDR result
     /// of an HDR source (REQ-HDR-003); `None` otherwise.
     pub tone_map: Option<f64>,
+    /// The result is a gain map JPEG (REQ-HDR-004): a tone-mapped Display P3
+    /// base image with a gain map.
+    pub gain_map: bool,
 }
 
 impl Resolved {
@@ -113,6 +117,7 @@ pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
     output.validate()?;
     let format = output.format;
     let mut tone_map = None;
+    let mut gain_map = false;
     let target = if source.is_hdr() {
         let primaries = match output.primaries {
             PrimariesSetting::Keep => match &source.kept {
@@ -134,14 +139,30 @@ pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
             },
             // An SDR result of an HDR source is tone-mapped, with the SDR
             // result's primaries rules (REQ-HDR-003).
+            // A gain map JPEG gives its own base image instead, not
+            // tone-mapped, with its own primaries for "keep" (REQ-HDR-007).
+            HdrHandling::Sdr if source.gain_map => sdr_target(output, &source.kept),
             HdrHandling::Sdr => {
                 tone_map = Some(output.knee);
                 sdr_target(output, &tone_mapped_kept(source))
             }
+            // A gain map JPEG source keeps its own base image and gain map,
+            // with the base image's own primaries: the primaries setting
+            // doesn't apply, and nothing is tone-mapped (REQ-HDR-006).
+            HdrHandling::GainMap if source.gain_map => {
+                gain_map = true;
+                let mut own = output.clone();
+                own.primaries = PrimariesSetting::Keep;
+                sdr_target(&own, &source.kept)
+            }
+            // The base image is the tone-mapped source in Display P3,
+            // whatever the primaries setting (REQ-HDR-004).
             HdrHandling::GainMap => {
-                return Err(Error::NotImplemented(
-                    "making a gain map JPEG (REQ-HDR-004)".into(),
-                ));
+                tone_map = Some(output.knee);
+                gain_map = true;
+                Target::Sdr {
+                    primaries: Standard::DisplayP3,
+                }
             }
         }
     } else {
@@ -158,6 +179,7 @@ pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
         srgb_profile: output.srgb_profile,
         background: output.background,
         tone_map,
+        gain_map,
         target,
     })
 }
@@ -263,6 +285,10 @@ impl SaverOptions {
 /// metadata presets come (REQ-META, part 3).
 const KEEP: i32 = ForeignKeep::Icc as i32;
 
+/// `keep` of a gain map JPEG: the result's ICC profile and its gain map
+/// (REQ-HDR-004).
+const KEEP_GAIN_MAP: i32 = ForeignKeep::Icc as i32 | ForeignKeep::Gainmap as i32;
+
 pub fn saver_options(r: &Resolved) -> SaverOptions {
     use Opt::*;
     let q = Int(r.quality as i32);
@@ -277,6 +303,7 @@ pub fn saver_options(r: &Resolved) -> SaverOptions {
                 ("palette", Bool(false)),
             ],
         ),
+        Format::Jpeg if r.gain_map => ("uhdrsave", vec![("Q", q), ("keep", Int(KEEP_GAIN_MAP))]),
         Format::Jpeg => (
             "jpegsave",
             vec![
@@ -325,8 +352,25 @@ pub fn saver_options(r: &Resolved) -> SaverOptions {
         ),
     };
     let mut options = options;
-    options.push(("keep", Int(KEEP)));
+    if saver != "uhdrsave" {
+        options.push(("keep", Int(KEEP)));
+    }
     SaverOptions { saver, options }
+}
+
+/// The format's size limit (REQ-FMT-001).
+pub fn check_size(format: Format, w: i32, h: i32) -> Result<()> {
+    if let Some(limit) = format.size_limit()
+        && (w > limit || h > limit)
+    {
+        return Err(Error::TooLarge {
+            format: format.name(),
+            width: w,
+            height: h,
+            limit,
+        });
+    }
+    Ok(())
 }
 
 /// Encodes the working image for the result: flattens transparency for
@@ -337,22 +381,21 @@ pub fn saver_options(r: &Resolved) -> SaverOptions {
 /// before resizing; it is only used when the result is tone-mapped
 /// (`r.tone_map`), and then a missing peak counts as SDR white.
 pub fn encode(working: &Working, r: &Resolved, peak: Option<f64>) -> Result<VipsImage> {
-    let (w, h) = (working.width(), working.height());
-    if let Some(limit) = r.format.size_limit()
-        && (w > limit || h > limit)
-    {
-        return Err(Error::TooLarge {
-            format: r.format.name(),
-            width: w,
-            height: h,
-            limit,
-        });
-    }
+    check_size(r.format, working.width(), working.height())?;
     let mut rgb = working.rgb.copy()?;
     let mut alpha = match &working.alpha {
         Some(a) => Some(a.clamp_with_opts(VOption::new().set("min", 0.0).set("max", 1.0))?),
         None => None,
     };
+    // A gain map JPEG: the base image, the gain map and their metadata, made
+    // together from the source's colour and alpha (REQ-HDR-004).
+    if r.gain_map {
+        let knee = r
+            .tone_map
+            .ok_or_else(|| Error::Vips("a gain map JPEG has no knee".into()))?;
+        let curve = KneeCurve::new(knee, peak.unwrap_or(1.0));
+        return make_gainmap::make(&rgb, alpha.as_ref(), r.background, curve);
+    }
     // Tone mapping before flattening, so that the background keeps its
     // colour (REQ-HDR-003, REQ-FMT-007).
     if let Some(knee) = r.tone_map {
@@ -623,6 +666,7 @@ pub fn save(image: &VipsImage, options: &SaverOptions) -> Result<Vec<u8>> {
     let bytes = match options.saver {
         "pngsave" => image.pngsave_buffer_with_opts(o)?,
         "jpegsave" => image.jpegsave_buffer_with_opts(o)?,
+        "uhdrsave" => image.uhdrsave_buffer_with_opts(o)?,
         "heifsave" => image.heifsave_buffer_with_opts(o)?,
         "jxlsave" => image.jxlsave_buffer_with_opts(o)?,
         "webpsave" => image.webpsave_buffer_with_opts(o)?,

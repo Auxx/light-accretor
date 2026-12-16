@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::encode::{self, Resolved};
+use crate::hdr::gainmap;
 use crate::hdr::peak::{self, Peak};
 use crate::settings::Output;
 use crate::sizing;
@@ -45,20 +46,61 @@ pub fn encode_result(
     working: &Working,
     output: &Output,
 ) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
-    encode_result_cached(source, working, output, &PeakCache::new())
+    encode_result_cached(source, working, output, &SourceCache::new())
 }
 
-/// A source's peak, found at most once for all its outputs (REQ-HDR-003).
-pub type PeakCache = OnceCell<Peak>;
+/// What is found at most once for all of a source's outputs: its peak
+/// (REQ-HDR-003) and, for a gain map JPEG, its HDR rendition (REQ-HDR-005).
+#[derive(Default)]
+pub struct SourceCache {
+    peak: OnceCell<Peak>,
+    rendition: OnceCell<Working>,
+}
+
+impl SourceCache {
+    pub fn new() -> SourceCache {
+        SourceCache::default()
+    }
+
+    /// The peak, if it has been found.
+    pub fn get(&self) -> Option<&Peak> {
+        self.peak.get()
+    }
+
+    pub fn get_or_init(&self, f: impl FnOnce() -> Peak) -> &Peak {
+        self.peak.get_or_init(f)
+    }
+}
 
 /// [`encode_result`] that finds the source's peak, when an output needs it,
 /// only if `cache` doesn't hold it yet. `working` is the full-size decode.
+/// A PQ or HLG result of a gain map JPEG is made from its HDR rendition
+/// instead of `working`, its base image (REQ-HDR-005).
 pub fn encode_result_cached(
     source: &Source,
     working: &Working,
     output: &Output,
-    cache: &PeakCache,
+    cache: &SourceCache,
 ) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
+    let mut from_rendition = false;
+    if source.encoding.gain_map {
+        let resolved = encode::resolve(output, &source.encoding)?;
+        // A gain map JPEG to a gain map JPEG keeps its own base image and
+        // gain map, resized together (REQ-HDR-006), without decoding.
+        if resolved.gain_map {
+            return encode_gain_map(source, output, resolved).map_err(|e| damaged_or(source, e));
+        }
+        from_rendition = resolved.target.is_hdr();
+    }
+    let working = if from_rendition {
+        if cache.rendition.get().is_none() {
+            let r = gainmap::rendition(source).map_err(|e| damaged_or(source, e))?;
+            let _ = cache.rendition.set(r);
+        }
+        cache.rendition.get().unwrap_or(working)
+    } else {
+        working
+    };
     encode_with(&source.encoding, working, output, || {
         if let Some(p) = cache.get() {
             return Ok(*p);
@@ -67,6 +109,26 @@ pub fn encode_result_cached(
         Ok(*cache.get_or_init(|| p))
     })
     .map_err(|e| damaged_or(source, e))
+}
+
+/// A gain map JPEG source's gain map JPEG result: the loaded image is
+/// resized and cropped with its gain map by `thumbnail_image`, then saved
+/// again at the output's quality with the source's own profile and gain map
+/// metadata (REQ-HDR-006, REQ-SIZE-006).
+fn encode_gain_map(
+    source: &Source,
+    output: &Output,
+    resolved: Resolved,
+) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
+    crate::init()?;
+    let (w, h) = source.upright_size();
+    let plan = sizing::plan(w as u32, h as u32, output.fit, output.anchor);
+    let (pw, ph) = plan.size();
+    encode::check_size(resolved.format, pw as i32, ph as i32)?;
+    let image = sizing::thumbnail_gain_map(&source.image, &plan, output.anchor)?;
+    let options = encode::saver_options(&resolved);
+    let bytes = encode::save(&image, &options)?;
+    Ok((bytes, resolved, plan.size()))
 }
 
 /// [`encode_result`] for any working image and encoding (the check's
@@ -125,7 +187,7 @@ pub fn process_output(
     output: &Output,
     path: &Path,
 ) -> Result<Processed> {
-    process_output_cached(source, working, output, path, &PeakCache::new())
+    process_output_cached(source, working, output, path, &SourceCache::new())
 }
 
 /// [`process_output`] with a peak shared by the outputs of one source.
@@ -134,7 +196,7 @@ pub fn process_output_cached(
     working: &Working,
     output: &Output,
     path: &Path,
-    cache: &PeakCache,
+    cache: &SourceCache,
 ) -> Result<Processed> {
     let start = Instant::now();
     let (bytes, resolved, (width, height)) = encode_result_cached(source, working, output, cache)?;
@@ -159,7 +221,7 @@ pub fn process(source: &Source, outputs: &[Output], folder: &Path) -> Vec<Result
             return outputs.iter().map(|_| Err(clone_error(&e, &msg))).collect();
         }
     };
-    let cache = PeakCache::new();
+    let cache = SourceCache::new();
     outputs
         .iter()
         .map(|o| {

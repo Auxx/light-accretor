@@ -5,10 +5,8 @@
 //! - AC-CLI-001.3 (no package contains the CLI): the packages (REQ-PKG).
 //! - AC-CLI-002.1's DPI and metadata of `fh-print.jpg` (REQ-META); the
 //!   settings it reads are checked here.
-//! - AC-CLI-003.1's exit code 0 and the PNG of `android.jpg`: gain map JPEG
-//!   sources (REQ-HDR).
 //! - AC-CLI-004's peak of a gain map JPEG (part 2b).
-//! - AC-CLI-005.1's rows for the gain map conversions and metadata.
+//! - AC-CLI-005.1's rows for the metadata (REQ-META).
 //! - AC-CLI-005.4 is the owner's browser check.
 
 mod common;
@@ -18,7 +16,7 @@ use std::process::{Command, Output as Run};
 
 use common::*;
 use light_accretor::check;
-use light_accretor::settings::{Fit, Format, HdrHandling, Metadata, parse_outputs};
+use light_accretor::settings::{Anchor, Fit, Format, HdrHandling, Metadata, parse_outputs};
 
 const EXAMPLE: &str = r#"
 [[output]]
@@ -182,20 +180,19 @@ fn ac_cli_003_1_a_folder_adds_its_supported_files() {
         "format=png",
     ]);
     let written = files(&out);
-    // android.jpg, a gain map JPEG, waits for part 2.
     assert_eq!(
         written,
-        ["android2-out.png", "fh-out.png", "settings-out.png"],
+        [
+            "android-out.png",
+            "android2-out.png",
+            "fh-out.png",
+            "settings-out.png"
+        ],
         "{}",
         text(&run.stderr)
     );
     let lines = text(&run.stdout);
-    assert_eq!(lines.lines().count(), 3, "{lines}");
-    assert!(
-        text(&run.stderr).contains("android.jpg"),
-        "{}",
-        text(&run.stderr)
-    );
+    assert_eq!(lines.lines().count(), 4, "{lines}");
 }
 
 #[test]
@@ -353,6 +350,35 @@ fn ac_cli_004_2_orientation_dpi_and_gps() {
         .unwrap_or_default()
         .to_string();
     assert!(metadata.contains("GPS"), "{metadata}");
+}
+
+/// The line `inspect` prints for a gain map JPEG's gain map (REQ-CLI-004:
+/// "the gain map's size, bands and headroom"; it has no criterion of its own).
+fn gain_map_line(file: &str) -> String {
+    let b = inspect(&[file]);
+    b[0].1
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("gain map:"))
+        .unwrap_or_else(|| panic!("no gain map line for {file}:\n{}", b[0].1))
+        .to_string()
+}
+
+#[test]
+fn ac_cli_004_the_gain_map_line_has_size_bands_and_headroom() {
+    // The numbers of AC-HDR-006.2's sources: S5 has a 3-band gain map at full
+    // size and a headroom of 3.5; S8's is 1 band, 505×505, headroom 5.36.
+    assert_eq!(
+        gain_map_line("samples/lr/sample.jpg"),
+        "gain map: 800×450, 3 bands, headroom 3.50×"
+    );
+    assert_eq!(
+        gain_map_line("samples/android.jpg"),
+        "gain map: 505×505, 1 band, headroom 5.36×"
+    );
+    // A JPEG without a gain map has no such line.
+    let b = inspect(&["samples/android2.jpg"]);
+    assert!(!b[0].1.contains("gain map:"), "{}", b[0].1);
 }
 
 /// The line `inspect` prints for the peak brightness of an HDR file
@@ -561,12 +587,18 @@ fn ac_cli_005_1_the_profile_has_the_hdr_sections() {
             r.output.knee
         );
     }
-    // SDR sources, HDR outputs: every format but JPEG, by default.
+    // SDR sources, HDR outputs: every format by default, JPEG included
+    // (AC-HDR-001.2: an SDR source gives an SDR JPEG).
     let rows = rows_of("SDR sources, HDR outputs");
     assert_eq!(ids(&rows), ["S10", "S14"]);
-    assert_eq!(rows.len(), 2 * 4);
+    assert_eq!(rows.len(), 2 * 5);
     assert!(rows.iter().all(|r| r.output.hdr.is_none()));
-    assert!(rows.iter().all(|r| r.output.format != Format::Jpeg));
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.output.format == Format::Jpeg)
+            .count(),
+        2
+    );
     // Every row names its result differently (libvips caches loads by name).
     let all = check::rows();
     let mut names: Vec<String> = all
@@ -581,6 +613,104 @@ fn ac_cli_005_1_the_profile_has_the_hdr_sections() {
     for s in ["PQ ↔ HLG", "Tone mapping", "SDR sources, HDR outputs"] {
         assert!(check::SECTIONS.iter().any(|(name, _)| *name == s), "{s}");
     }
+}
+
+#[test]
+fn ac_cli_005_1_the_profile_has_the_gain_map_sections() {
+    // Gain map resizing: S5 and S8, a box of 400×400 and a fill of 300×300
+    // with each anchor.
+    let rows = rows_of("Gain map resizing");
+    assert_eq!(ids(&rows), ["S5", "S8"]);
+    assert_eq!(rows.len(), 2 * 4);
+    for r in &rows {
+        assert_eq!(r.output.format, Format::Jpeg, "{}", r.output.name);
+        assert!(
+            matches!(
+                r.output.fit,
+                Fit::Box {
+                    width: Some(400),
+                    height: Some(400)
+                } | Fit::Fill {
+                    width: 300,
+                    height: 300
+                }
+            ),
+            "{}",
+            r.output.name
+        );
+    }
+    let anchors: Vec<_> = rows
+        .iter()
+        .filter(|r| matches!(r.output.fit, Fit::Fill { .. }) && sample_id(r) == "S5")
+        .map(|r| r.output.anchor)
+        .collect();
+    assert_eq!(
+        anchors,
+        [Anchor::Left, Anchor::Centre, Anchor::Right],
+        "S5's fills"
+    );
+
+    // Making gain map JPEGs: nine HDR sources, default settings; the
+    // synthetic references stand for HDR sources.
+    let rows = rows_of("Making gain map JPEGs");
+    assert_eq!(
+        ids(&rows),
+        [
+            "S1",
+            "S13",
+            "S2",
+            "S3",
+            "S4",
+            "S7",
+            "highlights",
+            "patches",
+            "ramp"
+        ]
+    );
+    assert_eq!(rows.len(), 9);
+    for r in &rows {
+        assert_eq!(r.output.format, Format::Jpeg);
+        assert_eq!(r.output.hdr, None, "default settings");
+        assert_eq!(r.output.fit, Fit::None);
+        assert_eq!(
+            r.hdr_reference,
+            matches!(r.input, check::Input::Reference(_)),
+            "{}",
+            r.input.label()
+        );
+    }
+
+    // Gain map JPEG sources: five results of each of S5 and S8.
+    let rows = rows_of("Gain map JPEG sources");
+    assert_eq!(ids(&rows), ["S5", "S8"]);
+    assert_eq!(rows.len(), 2 * 5);
+    let s5: Vec<_> = rows.iter().filter(|r| sample_id(r) == "S5").collect();
+    let kinds: Vec<_> = s5.iter().map(|r| (r.output.format, r.output.hdr)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (Format::JpegXl, Some(HdrHandling::Pq)),
+            (Format::Avif, Some(HdrHandling::Hlg)),
+            (Format::Jpeg, None),
+            (Format::Png, Some(HdrHandling::Sdr)),
+            (Format::Jpeg, Some(HdrHandling::Sdr)),
+        ]
+    );
+    assert!(s5.iter().all(|r| r.output.fit == Fit::None));
+
+    // The page has the sections, in the profile's order.
+    let names: Vec<&str> = check::SECTIONS.iter().map(|(n, _)| *n).collect();
+    let at = |s: &str| {
+        names
+            .iter()
+            .position(|n| *n == s)
+            .unwrap_or_else(|| panic!("no section {s}"))
+    };
+    assert!(at("Resizing HDR") < at("Gain map resizing"));
+    assert!(at("Gain map resizing") < at("PQ ↔ HLG"));
+    assert!(at("Tone mapping") < at("Making gain map JPEGs"));
+    assert!(at("Making gain map JPEGs") < at("Gain map JPEG sources"));
+    assert!(at("Gain map JPEG sources") < at("SDR sources, HDR outputs"));
 }
 
 /// Runs the rows of a section whose source is among `inputs`.
@@ -675,6 +805,170 @@ fn ac_cli_005_1_pq_hlg_and_sdr_source_rows_pass() {
     assert_eq!(results.len(), 6);
     assert_eq!(failures(&results), Vec::<String>::new());
     let results = run_section("SDR sources, HDR outputs", &["S14"], dir.path());
+    assert_eq!(results.len(), 5);
+    assert_eq!(failures(&results), Vec::<String>::new());
+}
+
+/// Runs the rows of a section that `keep` accepts.
+fn run_section_where(
+    section: &str,
+    keep: impl Fn(&check::Row) -> bool,
+    dir: &Path,
+) -> Vec<check::RowResult> {
+    init();
+    let rows: Vec<check::Row> = rows_of(section).into_iter().filter(|r| keep(r)).collect();
+    assert!(!rows.is_empty(), "no {section} rows");
+    check::run_rows(&rows, &check::samples_dir(), dir, |_| {}).unwrap()
+}
+
+#[test]
+fn ac_cli_005_1_making_gain_map_jpegs_pass_the_gain_map_class() {
+    let dir = temp();
+    // S3 (a sample) and the three references; S13 runs in the full check.
+    let results = run_section_where(
+        "Making gain map JPEGs",
+        |r| {
+            sample_id(r) != "S13"
+                && sample_id(r) != "S1"
+                && !["S2", "S4", "S7"].contains(&sample_id(r).as_str())
+        },
+        dir.path(),
+    );
     assert_eq!(results.len(), 4);
     assert_eq!(failures(&results), Vec::<String>::new());
+    for r in &results {
+        let reference = matches!(r.row.input, check::Input::Reference(_));
+        let ev = &r.evaluation;
+        assert_eq!(
+            ev.class,
+            Some(check::Class::GainMap { reference }),
+            "{}",
+            r.row.input.label()
+        );
+        assert!(r.resolved.as_ref().unwrap().gain_map);
+        // The tags: a 3-band gain map at the image's full size.
+        let gm = ev.tags.as_ref().and_then(|t| t.gain_map);
+        assert_eq!(gm, Some((r.width, r.height, 3)), "{}", r.row.input.label());
+        // The peak rule applies to samples only.
+        match (reference, ev.stats.as_ref().and_then(|s| s.peak_kept)) {
+            (true, None) => {}
+            (false, Some(p)) => assert!(p >= 0.9, "{}: peak kept {p}", r.row.input.label()),
+            (_, p) => panic!("{}: peak kept {p:?}", r.row.input.label()),
+        }
+    }
+}
+
+#[test]
+fn ac_cli_005_1_gain_map_jpeg_source_rows_pass() {
+    let dir = temp();
+    let results = run_section("Gain map JPEG sources", &["S5", "S8"], dir.path());
+    assert_eq!(results.len(), 10);
+    assert_eq!(failures(&results), Vec::<String>::new());
+    for r in &results {
+        let ev = &r.evaluation;
+        let o = &r.row.output;
+        let class = ev.class.unwrap();
+        let what = format!("{} {}", r.row.input.label(), o.name);
+        match (o.format, o.hdr) {
+            // The PQ and HLG results against the core's own rendition.
+            (Format::JpegXl | Format::Avif, _) => assert_eq!(class, check::Class::Lossy, "{what}"),
+            // The gain map JPEG at its own size: Gain map kept, and the gain
+            // map keeps its own size.
+            (Format::Jpeg, None) => {
+                assert_eq!(class, check::Class::GainMapKept, "{what}");
+                assert!(
+                    ev.tags.as_ref().is_some_and(|t| t.gain_map.is_some()),
+                    "{what}"
+                );
+            }
+            // The SDR results against the base image: no gain map.
+            _ => assert!(
+                ev.tags.as_ref().is_some_and(|t| t.gain_map.is_none()),
+                "{what}"
+            ),
+        }
+        assert!(dir.path().join(r.file.as_ref().unwrap()).exists());
+    }
+    // S8's gain map keeps its size, 505×505 with one band.
+    let s8 = results
+        .iter()
+        .find(|r| {
+            sample_id(&r.row) == "S8"
+                && r.row.output.format == Format::Jpeg
+                && r.row.output.hdr.is_none()
+        })
+        .unwrap();
+    assert_eq!(
+        s8.evaluation.tags.as_ref().and_then(|t| t.gain_map),
+        Some((505, 505, 1))
+    );
+}
+
+#[test]
+fn ac_cli_005_1_gain_map_resizing_rows_pass() {
+    let dir = temp();
+    let results = run_section("Gain map resizing", &["S5", "S8"], dir.path());
+    assert_eq!(results.len(), 8);
+    assert_eq!(failures(&results), Vec::<String>::new());
+    for r in &results {
+        assert_eq!(r.evaluation.class, Some(check::Class::GainMapResized));
+        assert!(
+            r.evaluation
+                .tags
+                .as_ref()
+                .is_some_and(|t| t.gain_map.is_some()),
+            "{}: no gain map",
+            r.row.output.name
+        );
+        if let Fit::Fill { width, height } = r.row.output.fit {
+            assert_eq!((r.width, r.height), (width, height));
+        }
+    }
+}
+
+#[test]
+fn ac_cli_005_1_the_sdr_jpeg_rows_have_no_gain_map() {
+    let dir = temp();
+    let results = run_section_where(
+        "SDR sources, HDR outputs",
+        |r| r.output.format == Format::Jpeg,
+        dir.path(),
+    );
+    assert_eq!(results.len(), 2);
+    assert_eq!(failures(&results), Vec::<String>::new());
+    for r in &results {
+        assert!(!r.resolved.as_ref().unwrap().gain_map);
+        let t = r.evaluation.tags.as_ref().unwrap();
+        assert_eq!(t.gain_map, None);
+        let loaded =
+            light_accretor::Source::open(&dir.path().join(r.file.as_ref().unwrap())).unwrap();
+        assert_eq!(loaded.loader, "jpegload");
+    }
+}
+
+#[test]
+fn ac_cli_005_2_a_gain_map_in_an_sdr_jpeg_fails_the_tag_check() {
+    init();
+    let dir = temp();
+    let s = light_accretor::Source::open(&check::samples_dir().join("lr/sample.jpg")).unwrap();
+    let w = s.decode().unwrap();
+    // A gain map JPEG, and what an SDR JPEG result of the same source is.
+    let gain_map = write(&s, &w, &output("gm", Format::Jpeg), dir.path());
+    let mut sdr = output("sdr", Format::Jpeg);
+    sdr.hdr = Some(HdrHandling::Sdr);
+    let sdr = write(&s, &w, &sdr, dir.path());
+    assert!(gain_map.resolved.gain_map && !sdr.resolved.gain_map);
+    let tags = check::tags::read(&gain_map.path, Format::Jpeg).unwrap();
+    let problems = check::tags::check(&tags, &sdr.resolved);
+    assert!(
+        problems.iter().any(|p| p.contains("gain map")),
+        "{problems:?}"
+    );
+    // And the other way round: an SDR JPEG where a gain map JPEG is due.
+    let tags = check::tags::read(&sdr.path, Format::Jpeg).unwrap();
+    let problems = check::tags::check(&tags, &gain_map.resolved);
+    assert!(
+        problems.iter().any(|p| p.contains("gain map")),
+        "{problems:?}"
+    );
 }
