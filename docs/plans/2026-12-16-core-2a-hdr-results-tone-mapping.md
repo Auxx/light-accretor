@@ -193,6 +193,8 @@ Full checks on Windows and Fedora; MVP status for area 2; the report.
   JPEG XL reader ignores a box cut off at the end of the file. `inspect`
   decodes only to measure the peak (its test was already green: the decode
   is lazy). "SDR exports" became "SDR images" (glossary).
+- The owner's browser check of **PQ ↔ HLG**, **Tone mapping** and **SDR
+  sources, HDR outputs** passed (2026-12-16).
 - Test times (2026-12-16), whole workspace: Windows 2 min 8 s (the check
   test 107 s, `hdr` 5 s), Fedora (WSL) 2 min 7 s with the test build (the
   check test 91 s, `hdr` 5 s). Part 1: about 1 min on Windows (the check
