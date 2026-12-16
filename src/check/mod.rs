@@ -684,13 +684,15 @@ pub fn run_rows(
     let mut results = Vec::new();
     // Rows are grouped by input, so each source is decoded once.
     let mut cache: Option<(String, Result<Opened>)> = None;
+    let mut peaks = process::PeakCache::new();
     for row in rows {
         let key = row.input.label();
         if cache.as_ref().is_none_or(|(k, _)| *k != key) {
             cache = Some((key.clone(), open_input(&row.input, samples)));
+            peaks = process::PeakCache::new();
         }
         let opened = &cache.as_ref().unwrap().1;
-        let result = run_row(row, opened, samples, out);
+        let result = run_row(row, opened, &peaks, samples, out);
         progress(&format!(
             "{} {}: {} {}",
             if result.passed() { "ok  " } else { "FAIL" },
@@ -707,7 +709,13 @@ pub fn run_rows(
     Ok(results)
 }
 
-fn run_row(row: &Row, opened: &Result<Opened>, samples: &Path, out: &Path) -> RowResult {
+fn run_row(
+    row: &Row,
+    opened: &Result<Opened>,
+    peaks: &process::PeakCache,
+    samples: &Path,
+    out: &Path,
+) -> RowResult {
     let mut r = RowResult {
         row: row.clone(),
         file: None,
@@ -738,7 +746,7 @@ fn run_row(row: &Row, opened: &Result<Opened>, samples: &Path, out: &Path) -> Ro
     );
     let path = out.join(&file);
     let encoded = match &opened.source {
-        Some(s) => process::encode_result(s, &opened.working, &row.output),
+        Some(s) => process::encode_result_cached(s, &opened.working, &row.output, peaks),
         None => process::encode_working(
             &reference_encoding(&row.output),
             &opened.working,

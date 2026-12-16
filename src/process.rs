@@ -4,10 +4,12 @@
 //! and renamed when it's complete, so that a failure never leaves a
 //! partial result.
 
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::encode::{self, Resolved};
+use crate::hdr::peak::{self, Peak};
 use crate::settings::Output;
 use crate::sizing;
 use crate::source::{Encoding, Source, Working};
@@ -43,18 +45,54 @@ pub fn encode_result(
     working: &Working,
     output: &Output,
 ) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
-    encode_working(&source.encoding, working, output).map_err(|e| damaged_or(source, e))
+    encode_result_cached(source, working, output, &PeakCache::new())
+}
+
+/// A source's peak, found at most once for all its outputs (REQ-HDR-003).
+pub type PeakCache = OnceCell<Peak>;
+
+/// [`encode_result`] that finds the source's peak, when an output needs it,
+/// only if `cache` doesn't hold it yet. `working` is the full-size decode.
+pub fn encode_result_cached(
+    source: &Source,
+    working: &Working,
+    output: &Output,
+    cache: &PeakCache,
+) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
+    encode_with(&source.encoding, working, output, || {
+        if let Some(p) = cache.get() {
+            return Ok(*p);
+        }
+        let p = peak::of_source(source, working)?;
+        Ok(*cache.get_or_init(|| p))
+    })
+    .map_err(|e| damaged_or(source, e))
 }
 
 /// [`encode_result`] for any working image and encoding (the check's
-/// references have no source file).
+/// references have no source file): the peak, when needed, is measured on
+/// `working`.
 pub fn encode_working(
     encoding: &Encoding,
     working: &Working,
     output: &Output,
 ) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
+    encode_with(encoding, working, output, || peak::measure(working))
+}
+
+fn encode_with(
+    encoding: &Encoding,
+    working: &Working,
+    output: &Output,
+    find_peak: impl FnOnce() -> Result<Peak>,
+) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
     crate::init()?;
     let resolved = encode::resolve(output, encoding)?;
+    // The peak is of the full-size image, before resizing (REQ-HDR-003).
+    let peak = match resolved.tone_map {
+        Some(_) => Some(find_peak()?.value),
+        None => None,
+    };
     let plan = sizing::plan(
         working.width() as u32,
         working.height() as u32,
@@ -62,7 +100,7 @@ pub fn encode_working(
         output.anchor,
     );
     let sized = sizing::apply(working, &plan)?;
-    let image = encode::encode(&sized, &resolved)?;
+    let image = encode::encode(&sized, &resolved, peak)?;
     let options = encode::saver_options(&resolved);
     let bytes = encode::save(&image, &options)?;
     Ok((bytes, resolved, plan.size()))
@@ -87,8 +125,19 @@ pub fn process_output(
     output: &Output,
     path: &Path,
 ) -> Result<Processed> {
+    process_output_cached(source, working, output, path, &PeakCache::new())
+}
+
+/// [`process_output`] with a peak shared by the outputs of one source.
+pub fn process_output_cached(
+    source: &Source,
+    working: &Working,
+    output: &Output,
+    path: &Path,
+    cache: &PeakCache,
+) -> Result<Processed> {
     let start = Instant::now();
-    let (bytes, resolved, (width, height)) = encode_result(source, working, output)?;
+    let (bytes, resolved, (width, height)) = encode_result_cached(source, working, output, cache)?;
     write_atomically(path, &bytes)?;
     Ok(Processed {
         path: path.to_path_buf(),
@@ -110,11 +159,12 @@ pub fn process(source: &Source, outputs: &[Output], folder: &Path) -> Vec<Result
             return outputs.iter().map(|_| Err(clone_error(&e, &msg))).collect();
         }
     };
+    let cache = PeakCache::new();
     outputs
         .iter()
         .map(|o| {
             let path = folder.join(result_name(&source.path, o));
-            process_output(source, &working, o, &path)
+            process_output_cached(source, &working, o, &path, &cache)
         })
         .collect()
 }

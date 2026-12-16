@@ -1,6 +1,6 @@
 # Core, part 2a: HDR Results and Tone Mapping
 
-> Status: **In progress** (tasks 4 of 6)
+> Status: **In progress** (tasks 5 of 6)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 1](2026-12-15-core-1-formats-sizing-cli.md),
 > before [part 2b](2026-12-16-core-2b-gain-maps.md) and
 > [part 3](2026-12-15-core-3-metadata.md). Starts when part 1 is merged.
@@ -167,5 +167,17 @@ Full checks on Windows and Fedora; MVP status for area 2; the report.
 - AC-HDR-002.4 now says "a lossless AVIF": a lossy AV1 decode overshoots
   S3's brightest pixel by 8.5% (756 nits in the file, 820 decoded). Owner
   decision, 2026-12-16; the test changed after red for it.
+- The **Tone mapped** class uses **8 bit, converted** for lossless 8-bit
+  results (AC-HDR-003.4 changed): rounding onto the 8-bit BT.2020 grid alone
+  gives max 3.1–3.6, mean 0.54–0.79; at 16 bit the core matches the
+  reference within mean 0.003. Owner decision, 2026-12-16; the test changed
+  after red for it.
+- Task 5 also covers AC-HDR-002.4's sentence on S3's SDR result, and changed
+  `src/check/mod.rs` mechanically (one peak per source in `run_rows`). A
+  JPEG XL header the reader can't parse measures the peak instead of failing
+  the conversion. _(My call.)_ The orchestrator moved tone mapping before
+  JPEG's flattening, so that the background keeps its colour.
+- libvips caches loads by file name: tests that decode two results must give
+  them different names.
 - HDR results are computed twice: once to measure their light levels, once
   by the saver.

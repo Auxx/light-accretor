@@ -17,8 +17,9 @@ use rs_vips::voption::{Setter, VOption};
 use crate::colour::icc::{self, Standard};
 use crate::colour::{self};
 use crate::hdr::light;
+use crate::hdr::tonemap::{KneeCurve, tone_map};
 use crate::settings::{BitDepth, Format, HdrHandling, Output, PrimariesSetting};
-use crate::source::{Encoding, Kept, Working};
+use crate::source::{Encoding, Kept, Working, parallel_pixels, profile_to_scrgb};
 use crate::vips;
 use crate::{Error, Result};
 
@@ -80,6 +81,9 @@ pub struct Resolved {
     /// Whether the result carries an ICC profile for sRGB (REQ-FMT-005).
     pub srgb_profile: bool,
     pub background: [u8; 3],
+    /// The knee (× SDR white) when the result is the tone-mapped SDR result
+    /// of an HDR source (REQ-HDR-003); `None` otherwise.
+    pub tone_map: Option<f64>,
 }
 
 impl Resolved {
@@ -108,6 +112,7 @@ impl Resolved {
 pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
     output.validate()?;
     let format = output.format;
+    let mut tone_map = None;
     let target = if source.is_hdr() {
         let primaries = match output.primaries {
             PrimariesSetting::Keep => match &source.kept {
@@ -127,10 +132,11 @@ pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
                 transfer: HdrTransfer::Pq,
                 primaries,
             },
+            // An SDR result of an HDR source is tone-mapped, with the SDR
+            // result's primaries rules (REQ-HDR-003).
             HdrHandling::Sdr => {
-                return Err(Error::NotImplemented(
-                    "tone mapping an HDR source to an SDR result (REQ-HDR-003)".into(),
-                ));
+                tone_map = Some(output.knee);
+                sdr_target(output, source)
             }
             HdrHandling::GainMap => {
                 return Err(Error::NotImplemented(
@@ -140,21 +146,7 @@ pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
         }
     } else {
         // An SDR source stays SDR, whatever the HDR handling (REQ-HDR-001).
-        match output.primaries {
-            PrimariesSetting::Keep => match &source.kept {
-                Kept::Standard(s) => Target::Sdr { primaries: *s },
-                Kept::Profile(p) => Target::SdrProfile { profile: p.clone() },
-            },
-            PrimariesSetting::Srgb => Target::Sdr {
-                primaries: Standard::Srgb,
-            },
-            PrimariesSetting::DisplayP3 => Target::Sdr {
-                primaries: Standard::DisplayP3,
-            },
-            PrimariesSetting::Bt2020 => Target::Sdr {
-                primaries: Standard::Bt2020,
-            },
-        }
+        sdr_target(output, source)
     };
     let depth = depth(output, &target, source.bits)?;
     Ok(Resolved {
@@ -165,8 +157,28 @@ pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
         effort: output.effort(),
         srgb_profile: output.srgb_profile,
         background: output.background,
+        tone_map,
         target,
     })
+}
+
+/// The colour encoding of an SDR result (REQ-FMT-005, 006).
+fn sdr_target(output: &Output, source: &Encoding) -> Target {
+    match output.primaries {
+        PrimariesSetting::Keep => match &source.kept {
+            Kept::Standard(s) => Target::Sdr { primaries: *s },
+            Kept::Profile(p) => Target::SdrProfile { profile: p.clone() },
+        },
+        PrimariesSetting::Srgb => Target::Sdr {
+            primaries: Standard::Srgb,
+        },
+        PrimariesSetting::DisplayP3 => Target::Sdr {
+            primaries: Standard::DisplayP3,
+        },
+        PrimariesSetting::Bt2020 => Target::Sdr {
+            primaries: Standard::Bt2020,
+        },
+    }
 }
 
 /// The bit depth (REQ-FMT-008, LV-1).
@@ -304,7 +316,11 @@ pub fn saver_options(r: &Resolved) -> SaverOptions {
 /// Encodes the working image for the result: flattens transparency for
 /// JPEG, converts the colour, adds alpha back, and sets the result's own
 /// colour metadata. The image is ready for the saver.
-pub fn encode(working: &Working, r: &Resolved) -> Result<VipsImage> {
+///
+/// `peak` is the source's peak, × SDR white, found on the full-size image
+/// before resizing; it is only used when the result is tone-mapped
+/// (`r.tone_map`), and then a missing peak counts as SDR white.
+pub fn encode(working: &Working, r: &Resolved, peak: Option<f64>) -> Result<VipsImage> {
     let (w, h) = (working.width(), working.height());
     if let Some(limit) = r.format.size_limit()
         && (w > limit || h > limit)
@@ -321,6 +337,11 @@ pub fn encode(working: &Working, r: &Resolved) -> Result<VipsImage> {
         Some(a) => Some(a.clamp_with_opts(VOption::new().set("min", 0.0).set("max", 1.0))?),
         None => None,
     };
+    // Tone mapping before flattening, so that the background keeps its
+    // colour (REQ-HDR-003, REQ-FMT-007).
+    if let Some(knee) = r.tone_map {
+        rgb = tone_map_rgb(&rgb, &r.target, KneeCurve::new(knee, peak.unwrap_or(1.0)))?;
+    }
     if r.format == Format::Jpeg
         && let Some(a) = alpha.take()
     {
@@ -493,6 +514,42 @@ fn set_light_levels(
         }
     }
     Ok(())
+}
+
+/// Tone-maps scRGB pixels in the result's primaries (REQ-HDR-003, D-2.5):
+/// the curve works on max(R,G,B) there. The colours outside the gamut are
+/// clipped later, by the SDR path.
+fn tone_map_rgb(rgb: &VipsImage, target: &Target, curve: KneeCurve) -> Result<VipsImage> {
+    let (to, back) = match target {
+        Target::Sdr { primaries } => {
+            let p = primaries.primaries();
+            (
+                colour::convert(&colour::BT709, &p),
+                colour::convert(&p, &colour::BT709),
+            )
+        }
+        Target::SdrProfile { profile } => {
+            let back = icc::parse(profile)
+                .and_then(|p| profile_to_scrgb(&p))
+                .ok_or_else(|| Error::Damaged("the ICC profile has no colorants".into()))?;
+            (colour::inverse(&back), back)
+        }
+        Target::Hdr { .. } => return Ok(rgb.copy()?),
+    };
+    let (w, h) = (rgb.get_width() as usize, rgb.get_height() as usize);
+    let input = vips::floats(rgb)?;
+    let mut buf = vec![0f32; input.len()];
+    let apply = |m: colour::Mat| {
+        move |i: &[f32], o: &mut [f32]| {
+            let v = colour::mul(&m, [i[0] as f64, i[1] as f64, i[2] as f64]);
+            o.copy_from_slice(&[v[0] as f32, v[1] as f32, v[2] as f32]);
+        }
+    };
+    parallel_pixels(&input, &mut buf, apply(to));
+    tone_map(&mut buf, &curve);
+    let mut out = input;
+    parallel_pixels(&buf, &mut out, apply(back));
+    vips::from_floats(&out, w, h, 3, rs_vips::enums::Interpretation::Scrgb)
 }
 
 /// Clips colours outside the target's gamut (negative components in its
