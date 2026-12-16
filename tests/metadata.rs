@@ -1,11 +1,12 @@
 //! AC-META-001.x to 008.x: the metadata a result carries (REQ-META).
 //! Tests are named after the acceptance criteria they prove.
 //!
+//! **Remove all** results of a source with a DPI have EXIF with the
+//! resolution, `Orientation` 1 and libvips' technical tags only, except PNG,
+//! which has none (REQ-META-001's table, AC-META-004.2); without a DPI they
+//! have none (AC-META-004.3).
+//!
 //! What other tasks of part 3 add:
-//! - Task 4: DPI and the EXIF with only the resolution (AC-META-002.3,
-//!   004.2, REQ-META-006), orientation (REQ-META-005). Until then **Remove
-//!   all** results are tested for what they must not carry, not for "no EXIF
-//!   at all" (except AC-META-004.3, whose sources have no DPI).
 //! - Task 5: XMP read from gain map JPEG sources and written into gain map
 //!   JPEG results (REQ-META-008). Until then a gain map JPEG result's XMP is
 //!   not tested.
@@ -15,16 +16,18 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::*;
+use light_accretor::check::{self, Class, Clip};
 use light_accretor::colour::icc::{self, Standard};
-use light_accretor::metadata::app13;
+use light_accretor::encode::Resolved;
 use light_accretor::metadata::exif::Exif;
 use light_accretor::metadata::xmp::{self, Xmp};
+use light_accretor::metadata::{app13, dpi};
 use light_accretor::process::{self, SourceCache};
 use light_accretor::settings::{Fit, Format, HdrHandling, Metadata, Output, PrimariesSetting};
 use light_accretor::source::{Source, Working};
 use light_accretor::vips;
 use rs_vips::VipsImage;
-use rs_vips::enums::ForeignKeep;
+use rs_vips::enums::{Angle, ForeignHeifCompression, ForeignHeifEncoder, ForeignKeep};
 use rs_vips::voption::{Setter, VOption};
 
 const FORMATS: [Format; 5] = [
@@ -84,14 +87,15 @@ impl Loaded {
         Loaded::new(open(file), None)
     }
 
+    /// One result's bytes, what it was resolved to and its size.
+    fn encode(&self, output: &Output) -> (Vec<u8>, Resolved, (u32, u32)) {
+        process::encode_result_cached(&self.source, &self.working, output, &self.cache)
+            .unwrap_or_else(|e| panic!("{} → {}: {e}", self.source.path.display(), output.name))
+    }
+
     /// One result, loaded back with libvips.
     fn result(&self, output: &Output) -> Back {
-        let (bytes, _, _) =
-            process::encode_result_cached(&self.source, &self.working, output, &self.cache)
-                .unwrap_or_else(|e| {
-                    panic!("{} → {}: {e}", self.source.path.display(), output.name)
-                });
-        Back::new(bytes, output.format)
+        Back::new(self.encode(output).0, output.format)
     }
 
     fn field(&self, name: &str) -> Option<String> {
@@ -198,15 +202,20 @@ fn s6_with_iptc() -> Loaded {
 
 /// S10 with XMP `change`d, saved with all its metadata.
 fn s10_with_xmp(change: impl Fn(&mut Xmp)) -> Loaded {
-    let s10 = open(S10);
-    let mut packet = Xmp::parse(&vips::blob(&s10.image, "xmp-data").expect("S10 has XMP"))
-        .expect("S10's XMP parses");
+    jpeg_with_xmp(S10, change)
+}
+
+/// A sample JPEG with XMP `change`d, saved with all its metadata.
+fn jpeg_with_xmp(file: &str, change: impl Fn(&mut Xmp)) -> Loaded {
+    let sample = open(file);
+    let mut packet = Xmp::parse(&vips::blob(&sample.image, "xmp-data").expect("it has XMP"))
+        .expect("its XMP parses");
     change(&mut packet);
-    let mut image = s10.image.copy().unwrap();
+    let mut image = sample.image.copy().unwrap();
     image
         .set_blob_copy("xmp-data", &packet.serialise())
         .unwrap();
-    saved_source(&image, "s10-xmp.jpg")
+    saved_source(&image, "with-xmp.jpg")
 }
 
 // ---------------------------------------------------------------- reading
@@ -349,6 +358,112 @@ fn keeps(preset: Metadata) -> bool {
     preset != Metadata::RemoveAll
 }
 
+/// The EXIF tags a **Remove all** result must have: `Orientation`,
+/// `XResolution`, `YResolution` and `ResolutionUnit` (REQ-META-004).
+const RESOLUTION_TAGS: [u16; 4] = [0x0112, 0x011A, 0x011B, 0x0128];
+
+/// The technical tags libvips' EXIF writer always adds, which a **Remove
+/// all** result may also have (REQ-META-004): `YCbCrPositioning`,
+/// `ExifVersion`, `ComponentsConfiguration`, `FlashpixVersion`, `ColorSpace`,
+/// `PixelXDimension` and `PixelYDimension`.
+const TECHNICAL_TAGS: [u16; 7] = [0x0213, 0x9000, 0x9101, 0xA000, 0xA001, 0xA002, 0xA003];
+
+/// A **Remove all** result of a source with a DPI: EXIF with the resolution,
+/// orientation 1 and the technical tags, nothing else; none in a PNG
+/// (REQ-META-001's table, REQ-META-004).
+fn assert_remove_all_exif(what: &str, back: &Back) {
+    if back.format == Format::Png {
+        assert!(back.exif().is_none(), "{what}: a PNG has EXIF");
+        return;
+    }
+    let exif = back
+        .exif()
+        .unwrap_or_else(|| panic!("{what}: no EXIF, though the result has a DPI"));
+    let tags = exif.tags();
+    for tag in RESOLUTION_TAGS {
+        assert!(tags.contains(&tag), "{what}: EXIF lacks tag {tag:#06x}");
+    }
+    for tag in &tags {
+        assert!(
+            RESOLUTION_TAGS.contains(tag) || TECHNICAL_TAGS.contains(tag),
+            "{what}: EXIF has tag {tag:#06x}"
+        );
+    }
+    assert_eq!(exif.orientation(), Some(1), "{what}: Orientation");
+    assert!(exif.dpi().is_some(), "{what}: no resolution in EXIF");
+    assert_no_gps(what, back);
+}
+
+/// A PNG's `pHYs` chunk: pixels per metre in x and y, and the unit.
+fn phys(png: &[u8]) -> Option<(u32, u32, u8)> {
+    let (_, data) = png_chunks(png)
+        .into_iter()
+        .find(|(kind, _)| kind == "pHYs")?;
+    let be = |at: usize| u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+    Some((be(0), be(4), data[8]))
+}
+
+/// A result's DPI as the core's readers find it: a PNG's `pHYs` (metre),
+/// the EXIF resolution of every other format.
+fn result_dpi(back: &Back) -> Option<f64> {
+    match back.format {
+        Format::Png => match phys(&back.bytes)? {
+            (x, y, 1) if x == y => Some(f64::from(x) * 0.0254),
+            other => panic!("a pHYs chunk {other:?}"),
+        },
+        _ => back.exif()?.dpi(),
+    }
+}
+
+/// libvips' reading of a result's DPI (`xres`, pixels per mm). Its WebP and
+/// AVIF loaders ignore the EXIF resolution (LV-22), so only PNG, JPEG and
+/// JPEG XL are comparable.
+fn libvips_dpi(back: &Back) -> f64 {
+    back.image.get_xres() * 25.4
+}
+
+fn assert_dpi(what: &str, back: &Back, want: f64) {
+    // A PNG counts whole pixels per metre: within 0.1 DPI (AC-META-006.2).
+    let got = result_dpi(back).unwrap_or_else(|| panic!("{what}: no DPI"));
+    assert!((got - want).abs() < 0.1, "{what}: {got} DPI, not {want}");
+    if matches!(back.format, Format::Png | Format::Jpeg | Format::JpegXl) {
+        let got = libvips_dpi(back);
+        assert!(
+            (got - want).abs() < 0.1,
+            "{what}: libvips reads {got} DPI, not {want}"
+        );
+    }
+}
+
+/// No EXIF resolution (`XResolution`, `YResolution`, `ResolutionUnit`).
+fn assert_no_exif_resolution(what: &str, back: &Back) {
+    if let Some(exif) = back.exif() {
+        let tags = exif.tags();
+        for tag in [0x011A_u16, 0x011B, 0x0128] {
+            assert!(!tags.contains(&tag), "{what}: EXIF has tag {tag:#06x}");
+        }
+        assert_eq!(exif.dpi(), None, "{what}: EXIF has a DPI");
+    }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// `value` as a TIFF RATIONAL, in both byte orders.
+fn rational(numerator: u32, denominator: u32) -> [Vec<u8>; 2] {
+    let le = [numerator.to_le_bytes(), denominator.to_le_bytes()].concat();
+    let be = [numerator.to_be_bytes(), denominator.to_be_bytes()].concat();
+    [le, be]
+}
+
+/// A result written to a file, for the readers that take a path.
+fn written(back: &Back, dir: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
+    let path = dir.path().join(name);
+    std::fs::write(&path, &back.bytes).expect("the result is written");
+    path
+}
+
 // ---------------------------------------------------------------- REQ-META-001
 
 #[test]
@@ -423,6 +538,10 @@ fn ac_meta_001_2_every_preset_and_format_give_the_kinds_of_the_table() {
 
                 // EXIF and GPS.
                 assert_no_thumbnail(&what, &back);
+                // All three samples have a DPI.
+                if preset == Metadata::RemoveAll {
+                    assert_remove_all_exif(&what, &back);
+                }
                 if let Some(field) = s.exif_field {
                     if keeps {
                         assert_eq!(
@@ -430,7 +549,10 @@ fn ac_meta_001_2_every_preset_and_format_give_the_kinds_of_the_table() {
                             s.loaded.field(field).map(|v| value_of(&v)),
                             "{what}: {field}"
                         );
-                    } else {
+                    } else if field != "exif-ifd2-ExifVersion" {
+                        // (ExifVersion is one of the technical tags that libvips
+                        // adds to any EXIF, REQ-META-004; tags are checked by
+                        // `assert_remove_all_exif`.)
                         assert!(
                             back.exif_value(field).is_none(),
                             "{what}: {field} is not removed"
@@ -562,6 +684,47 @@ fn ac_meta_002_2_keep_all_keeps_iptc_in_jpeg_without_the_photoshop_resolution() 
     }
 }
 
+#[test]
+fn ac_meta_002_3_keep_all_with_dpi_300_leaves_no_240_dpi() {
+    let s6 = Loaded::open(S6);
+    assert_eq!(dpi::of_source(&s6.source), Some(240.0), "S6 has 240 DPI");
+    let source_block = s6.blob("iptc-data").unwrap();
+    assert!(
+        resource_ids(&source_block).contains(&1005),
+        "S6's Photoshop block has a resolution resource"
+    );
+    for preset in [Metadata::KeepAll, Metadata::KeepAllButGps] {
+        let mut o = out(Format::Jpeg, preset, SMALL);
+        o.dpi = Some(300);
+        let back = s6.result(&o);
+        let what = format!("S6 as JPEG with {preset:?} and DPI 300");
+        // Every reader the test uses: libvips and the core's EXIF reader.
+        assert_dpi(&what, &back, 300.0);
+        assert_eq!(back.exif().unwrap().dpi(), Some(300.0), "{what}: EXIF");
+        // No 240 DPI is left anywhere in the file: not in EXIF (its IFD1
+        // thumbnail has 72), not as a Photoshop resource, not as a rational.
+        assert_no_thumbnail(&what, &back);
+        if let Some(block) = back.iptc() {
+            assert!(!resource_ids(&block).contains(&1005), "{what}: APP13 1005");
+        }
+        for (n, d) in [(240, 1), (240_000, 1000)] {
+            for needle in rational(n, d) {
+                assert!(
+                    !contains(&back.bytes, &needle),
+                    "{what}: a resolution of {n}/{d} is left in the file"
+                );
+            }
+        }
+        let xmp = back
+            .xmp()
+            .map(|x| String::from_utf8_lossy(&x.serialise()).into_owned());
+        assert!(
+            !xmp.unwrap_or_default().contains("Resolution"),
+            "{what}: XMP has a resolution"
+        );
+    }
+}
+
 // ---------------------------------------------------------------- REQ-META-003
 
 #[test]
@@ -644,7 +807,28 @@ fn ac_meta_004_1_remove_all_leaves_no_gps_xmp_iptc_or_camera() {
             assert!(back.exif_value(field).is_none(), "{what}: has {field}");
         }
         assert_png_text(&what, &back, false);
-        // (EXIF with only the resolution: Task 4.)
+        // S10 rotated has a DPI (72), so EXIF is cut down to the resolution.
+        assert_remove_all_exif(&what, &back);
+    }
+}
+
+#[test]
+fn ac_meta_004_2_remove_all_keeps_only_the_resolution_in_exif() {
+    let s6 = Loaded::open(S6);
+    assert_eq!(dpi::of_source(&s6.source), Some(240.0), "S6 has 240 DPI");
+    for format in FORMATS {
+        let back = s6.result(&out(format, Metadata::RemoveAll, SMALL));
+        let what = back.what("S6 with Remove all");
+        assert_remove_all_exif(&what, &back);
+        assert_dpi(&what, &back, 240.0);
+        if format == Format::Png {
+            // A `pHYs` chunk of 240 DPI: 9449 pixels per metre.
+            assert_eq!(phys(&back.bytes), Some((9449, 9449, 1)), "{what}: pHYs");
+        } else {
+            let exif = back.exif().expect("checked above");
+            assert_eq!(exif.dpi(), Some(240.0), "{what}: EXIF resolution");
+        }
+        assert!(back.xmp().is_none() && back.iptc().is_none(), "{what}");
     }
 }
 
@@ -827,5 +1011,426 @@ fn ac_meta_007_4_stale_xmp_is_removed() {
             assert!(!has_other || back.xmp().is_some(), "{what}: no XMP");
             assert_no_stale_xmp(&what, &back, &STALE);
         }
+    }
+}
+
+// ---------------------------------------------------------------- REQ-META-005
+
+/// The lowest effort of the format's scale, to keep the full-size results
+/// quick (the pixels are the same kind of lossy).
+fn quick(mut o: Output) -> Output {
+    if let Some((lowest, _, _)) = o.format.effort_range() {
+        o.effort = Some(lowest);
+    }
+    o
+}
+
+#[test]
+fn ac_meta_005_1_s10_rotated_is_upright_and_matches_s10_turned_clockwise() {
+    let rotated = Loaded::open(S10_ROTATED);
+    assert_eq!(
+        rotated.source.orientation(),
+        6,
+        "S10 rotated has orientation 6"
+    );
+    assert_eq!(rotated.source.upright_size(), (4080, 3072));
+    // S10 itself is upright (orientation 1): turned 90° clockwise it is what
+    // S10 rotated shows.
+    let s10 = Loaded::open(S10);
+    let turned = s10.working.rgb.rot(Angle::D90).expect("S10 turns");
+    assert_eq!((turned.get_width(), turned.get_height()), (4080, 3072));
+    let expected = vips::floats(&turned).expect("S10 turned has pixels");
+    let dir = temp();
+    for format in FORMATS {
+        // The pixels don't depend on the preset: they are compared with S10
+        // once per format, and the other presets must decode to the same.
+        let mut first: Option<Vec<u8>> = None;
+        for preset in PRESETS {
+            let what = format!("S10 rotated as {format} with {preset:?}");
+            let (bytes, resolved, size) = rotated.encode(&quick(out(format, preset, Fit::None)));
+            assert_eq!(size, (4080, 3072), "{what}: its planned size");
+            let back = Back::new(bytes, format);
+            assert_eq!(
+                (back.image.get_width(), back.image.get_height()),
+                (4080, 3072),
+                "{what}: its size"
+            );
+            let orientation = vips::int(&back.image, "orientation");
+            assert!(
+                matches!(orientation, None | Some(1)),
+                "{what}: orientation {orientation:?}"
+            );
+            let pixels = back.image.write_to_memory();
+            match &first {
+                None => {
+                    let path = written(&back, &dir, &format!("s10.{}", format.extension()));
+                    let decoded = check::decode_result(&path).expect("the result decodes");
+                    let class = Class::of(&resolved, Some(&rotated.source.encoding), false);
+                    let stats = check::compare::compare(
+                        &expected,
+                        &decoded.rgb,
+                        decoded.width,
+                        &Clip::of(&resolved.target),
+                        None,
+                    )
+                    .unwrap_or_else(|e| panic!("{what}: {e}"));
+                    assert!(
+                        class.passes(&stats),
+                        "{what}: {stats} is outside the {} limit",
+                        class.name()
+                    );
+                    first = Some(pixels);
+                }
+                Some(f) => assert!(
+                    *f == pixels,
+                    "{what}: its pixels differ from the first preset's"
+                ),
+            }
+        }
+    }
+}
+
+#[test]
+fn ac_meta_005_2_orientation_is_1_in_exif_the_codestream_and_avif() {
+    let s10 = Loaded::open(S10_ROTATED);
+    let dir = temp();
+    for format in FORMATS {
+        for preset in PRESETS {
+            let back = s10.result(&out(format, preset, SMALL));
+            let what = format!("S10 rotated as {format} with {preset:?}");
+            // Wherever there is EXIF: S10 rotated has a DPI, so every result
+            // has some but a PNG with Remove all.
+            match back.exif() {
+                Some(exif) => assert_eq!(exif.orientation(), Some(1), "{what}: EXIF"),
+                None => assert!(
+                    format == Format::Png && preset == Metadata::RemoveAll,
+                    "{what}: no EXIF"
+                ),
+            }
+            let field = vips::int(&back.image, "orientation");
+            assert!(
+                matches!(field, None | Some(1)),
+                "{what}: orientation {field:?}"
+            );
+            match format {
+                // libvips' `jxlload` reports the codestream's orientation.
+                Format::JpegXl => assert_eq!(field, Some(1), "{what}: the codestream"),
+                Format::Avif => {
+                    let path = written(&back, &dir, "s10.avif");
+                    let tags = check::tags::read(&path, Format::Avif).expect("the AVIF reads");
+                    assert!(!tags.irot, "{what}: has an irot box");
+                }
+                _ => {}
+            }
+        }
+    }
+    // The `irot` reader does see a rotation: an AVIF saved with orientation 6.
+    let mut sideways = s10
+        .source
+        .image
+        .extract_area(0, 0, 64, 64)
+        .unwrap()
+        .copy()
+        .unwrap();
+    sideways.set_int("orientation", 6).unwrap();
+    let avif = sideways
+        .heifsave_buffer_with_opts(
+            VOption::new()
+                .set("compression", ForeignHeifCompression::Av1 as i32)
+                .set("encoder", ForeignHeifEncoder::Aom as i32),
+        )
+        .expect("the AVIF is saved");
+    let path = dir.path().join("sideways.avif");
+    std::fs::write(&path, avif).unwrap();
+    assert!(check::tags::read(&path, Format::Avif).unwrap().irot);
+}
+
+#[test]
+fn ac_meta_005_2_kept_xmp_orientation_is_1() {
+    // S10 rotated's XMP with a `tiff:Orientation` of 6, as exiftool writes it.
+    let s10 = jpeg_with_xmp(S10_ROTATED, |x| {
+        x.set_property(xmp::TIFF, "Orientation", "6")
+    });
+    let source = Xmp::parse(&s10.blob("xmp-data").unwrap()).unwrap();
+    assert_eq!(
+        source.get_property(xmp::TIFF, "Orientation").as_deref(),
+        Some("6")
+    );
+    for format in FORMATS {
+        for preset in [Metadata::KeepAll, Metadata::KeepAllButGps] {
+            let back = s10.result(&out(format, preset, SMALL));
+            let what = format!("S10 rotated with XMP orientation as {format} with {preset:?}");
+            let x = back.xmp().unwrap_or_else(|| panic!("{what}: no XMP"));
+            assert_eq!(
+                x.get_property(xmp::TIFF, "Orientation").as_deref(),
+                Some("1"),
+                "{what}: tiff:Orientation"
+            );
+            assert!(
+                x.get_property(GCAMERA, "shot_log_data").is_some(),
+                "{what}: its other properties"
+            );
+        }
+    }
+    // Only if present: a packet without it doesn't get one.
+    let plain = Loaded::open(S10_ROTATED);
+    assert!(
+        Xmp::parse(&plain.blob("xmp-data").unwrap())
+            .unwrap()
+            .get_property(xmp::TIFF, "Orientation")
+            .is_none()
+    );
+    for format in FORMATS {
+        let back = plain.result(&out(format, Metadata::KeepAll, SMALL));
+        let x = back.xmp().expect("S10 rotated keeps its XMP");
+        assert!(
+            x.get_property(xmp::TIFF, "Orientation").is_none(),
+            "{format}: tiff:Orientation is added"
+        );
+    }
+}
+
+#[test]
+fn ac_meta_005_3_a_fit_applies_to_the_upright_size() {
+    let s10 = Loaded::open(S10_ROTATED);
+    for format in FORMATS {
+        let o = out(
+            format,
+            Metadata::KeepAll,
+            Fit::Box {
+                width: Some(1000),
+                height: Some(1000),
+            },
+        );
+        let (bytes, _, size) = s10.encode(&o);
+        assert_eq!(size, (1000, 753), "{format}: the planned size");
+        let back = Back::new(bytes, format);
+        assert_eq!(
+            (back.image.get_width(), back.image.get_height()),
+            (1000, 753),
+            "{format}: the result's size"
+        );
+    }
+}
+
+// ---------------------------------------------------------------- REQ-META-006
+
+/// A source written to a file by the test.
+fn fixture(bytes: &[u8], name: &str) -> (Source, tempfile::TempDir) {
+    let dir = temp();
+    let path = dir.path().join(name);
+    std::fs::write(&path, bytes).expect("the fixture is written");
+    (Source::open(&path).expect("the fixture opens"), dir)
+}
+
+/// A tiny RGB PNG with a `pHYs` chunk of `unit` (none when `dims` is `None`).
+fn png_with_phys(dims: Option<(u32, png::Unit)>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_pixel_dims(dims.map(|(ppu, unit)| png::PixelDimensions {
+        xppu: ppu,
+        yppu: ppu,
+        unit,
+    }));
+    let mut writer = encoder.write_header().expect("the header is written");
+    writer
+        .write_image_data(&[128; 12])
+        .expect("the pixels are written");
+    writer.finish().expect("the PNG is finished");
+    bytes
+}
+
+/// A JPEG with a JFIF header of `unit` and `density` (libvips writes none,
+/// LV-22), and no EXIF.
+fn jpeg_with_jfif(unit: u8, density: u16) -> Vec<u8> {
+    let s6 = open(S6);
+    let small = s6.image.extract_area(0, 0, 16, 16).unwrap();
+    let jpeg = small
+        .jpegsave_buffer_with_opts(VOption::new().set("keep", 0))
+        .expect("the JPEG is saved");
+    assert_eq!(&jpeg[2..4], &[0xFF, 0xDB], "libvips writes no APP0");
+    let mut app0 = vec![0xFF, 0xE0, 0x00, 0x10];
+    app0.extend(b"JFIF\0");
+    app0.extend([1, 1, unit]);
+    app0.extend(density.to_be_bytes());
+    app0.extend(density.to_be_bytes());
+    app0.extend([0, 0]);
+    [&jpeg[..2], &app0, &jpeg[2..]].concat()
+}
+
+/// S6's pixels saved by libvips with an EXIF resolution of 300 DPI, as
+/// `format`: the other loaders' view of the same.
+fn with_exif_300(format: Format) -> Vec<u8> {
+    let s6 = open(S6);
+    let r = 300.0 / 25.4;
+    let image = s6
+        .image
+        .extract_area(0, 0, 32, 32)
+        .unwrap()
+        .copy_with_opts(VOption::new().set("xres", r).set("yres", r))
+        .unwrap();
+    let o = VOption::new().set("keep", ForeignKeep::Exif as i32);
+    match format {
+        Format::Webp => image.webpsave_buffer_with_opts(o),
+        Format::JpegXl => image.jxlsave_buffer_with_opts(o),
+        Format::Avif => image.heifsave_buffer_with_opts(
+            o.set("compression", ForeignHeifCompression::Av1 as i32)
+                .set("encoder", ForeignHeifEncoder::Aom as i32),
+        ),
+        _ => panic!("not a format for this fixture"),
+    }
+    .expect("the fixture is saved")
+}
+
+#[test]
+fn req_meta_006_the_source_dpi_is_read_from_each_format() {
+    let near = |source: &Source, want: Option<f64>, what: &str| {
+        let got = dpi::of_source(source);
+        match (got, want) {
+            (Some(g), Some(w)) => assert!((g - w).abs() < 0.1, "{what}: {g} DPI, not {w}"),
+            (g, w) => assert_eq!(g, w, "{what}"),
+        }
+    };
+    // The samples: JPEG EXIF, PNG `pHYs` (2834 pixels per metre), PNG
+    // without one, AVIF with EXIF but no resolution (libvips reads 1 pixel
+    // per mm for it: never a DPI).
+    near(&open(S6), Some(240.0), "S6, a JPEG with EXIF");
+    near(&open(S10), Some(72.0), "S10, a JPEG with EXIF");
+    near(&open(S7), Some(71.98), "S7, a PNG with pHYs");
+    near(&open(S14), None, "S14, a PNG without pHYs");
+    near(&open(S3), None, "S3, an AVIF without a resolution");
+
+    // PNG `pHYs`: only with the metre as its unit.
+    let png = |dims| fixture(&png_with_phys(dims), "phys.png");
+    near(
+        &png(Some((11811, png::Unit::Meter))).0,
+        Some(300.0),
+        "pHYs in metres",
+    );
+    near(
+        &png(Some((2835, png::Unit::Unspecified))).0,
+        None,
+        "pHYs without a unit",
+    );
+    near(&png(None).0, None, "no pHYs");
+
+    // JPEG: JFIF density, when it has a unit (1 = inch, 2 = cm).
+    let jfif = |unit, density| fixture(&jpeg_with_jfif(unit, density), "jfif.jpg");
+    near(&jfif(1, 150).0, Some(150.0), "JFIF in inches");
+    near(&jfif(2, 118).0, Some(299.72), "JFIF in cm");
+    near(&jfif(0, 1).0, None, "JFIF without a unit");
+
+    // The EXIF resolution of WebP, AVIF and JPEG XL (LV-22).
+    for format in [Format::Webp, Format::Avif, Format::JpegXl] {
+        let (source, _dir) = fixture(
+            &with_exif_300(format),
+            &format!("exif.{}", format.extension()),
+        );
+        near(
+            &source,
+            Some(300.0),
+            &format!("a {format} with an EXIF resolution"),
+        );
+    }
+}
+
+#[test]
+fn ac_meta_006_1_an_empty_dpi_keeps_the_sources() {
+    let s6 = Loaded::open(S6);
+    for format in FORMATS {
+        for preset in PRESETS {
+            let back = s6.result(&out(format, preset, SMALL));
+            assert_dpi(&format!("S6 as {format} with {preset:?}"), &back, 240.0);
+        }
+    }
+}
+
+#[test]
+fn ac_meta_006_2_dpi_300_is_in_every_result_and_changes_no_pixels() {
+    let s6 = Loaded::open(S6);
+    for format in FORMATS {
+        for preset in PRESETS {
+            let what = format!("S6 as {format} with {preset:?} and DPI 300");
+            let mut o = out(format, preset, SMALL);
+            o.dpi = Some(300);
+            let at_300 = s6.result(&o);
+            assert_dpi(&what, &at_300, 300.0);
+            if format == Format::Png {
+                // 300 DPI is 11811 pixels per metre, rounded.
+                assert_eq!(phys(&at_300.bytes), Some((11811, 11811, 1)), "{what}: pHYs");
+            }
+            o.dpi = Some(72);
+            let at_72 = s6.result(&o);
+            assert_dpi(&format!("{what} (72)"), &at_72, 72.0);
+            assert!(
+                at_300.image.write_to_memory() == at_72.image.write_to_memory(),
+                "{what}: the pixels depend on the DPI"
+            );
+        }
+    }
+}
+
+#[test]
+fn ac_meta_006_3_no_dpi_gives_72_in_a_png_and_no_exif_resolution_elsewhere() {
+    for file in [S14, S3] {
+        let s = Loaded::open(file);
+        assert_eq!(dpi::of_source(&s.source), None, "{file} has no DPI");
+        for format in FORMATS {
+            for preset in PRESETS {
+                let back = s.result(&out(format, preset, SMALL));
+                let what = format!("{file} as {format} with {preset:?}");
+                if format == Format::Png {
+                    // Not libvips' default of 25.4 DPI.
+                    assert_dpi(&what, &back, 72.0);
+                } else if file == S3 && preset != Metadata::RemoveAll {
+                    // The result keeps S3's EXIF, and libvips always writes
+                    // its resolution: 72 DPI (owner decision, 2026-12-16).
+                    assert!(back.exif().is_some(), "{what}: no EXIF");
+                    assert_dpi(&what, &back, 72.0);
+                } else {
+                    // No EXIF, so no EXIF resolution.
+                    assert!(back.exif().is_none(), "{what}: has EXIF");
+                    assert_no_exif_resolution(&what, &back);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ac_meta_006_4_the_core_reads_the_dpi_it_wrote_in_webp_and_avif() {
+    let s6 = Loaded::open(S6);
+    let dir = temp();
+    for format in [Format::Webp, Format::Avif] {
+        let mut o = out(format, Metadata::RemoveAll, SMALL);
+        o.dpi = Some(300);
+        let back = s6.result(&o);
+        let path = written(&back, &dir, &format!("dpi.{}", format.extension()));
+        let source = Source::open(&path).expect("the result opens as a source");
+        assert_eq!(dpi::of_source(&source), Some(300.0), "{format}");
+    }
+}
+
+#[test]
+fn ac_meta_006_5_a_dpi_out_of_range_is_an_error_that_names_the_setting() {
+    for bad in [0, 10_000] {
+        let mut o = out(Format::Jpeg, Metadata::KeepAll, SMALL);
+        o.dpi = Some(bad);
+        for message in [
+            o.validate().expect_err("validate").to_string(),
+            process::encode_result(&open(S14), &open(S14).decode().unwrap(), &o)
+                .expect_err("encode")
+                .to_string(),
+        ] {
+            assert!(message.contains("dpi"), "DPI {bad}: {message}");
+            assert!(message.contains("1–9999"), "DPI {bad}: {message}");
+        }
+    }
+    for fine in [1, 9999] {
+        let mut o = out(Format::Jpeg, Metadata::KeepAll, SMALL);
+        o.dpi = Some(fine);
+        assert!(o.validate().is_ok(), "DPI {fine}");
     }
 }

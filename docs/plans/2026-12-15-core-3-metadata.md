@@ -1,6 +1,6 @@
 # Core, part 3: Metadata
 
-> Status: **In progress** (tasks 3 of 6); approved (owner, 2026-12-16)
+> Status: **In progress** (tasks 4 of 6); approved (owner, 2026-12-16)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2b](2026-12-16-core-2b-gain-maps.md).
 > Starts when part 2b is merged (REQ-META-008 needs gain map JPEGs).
 
@@ -237,3 +237,20 @@ both; MVP status for area 4 and step 2 marked done; the report.
   XMP), not to fit the code.
 - Test times after Task 3 (Windows, dev profile): `metadata` 9 s; the
   `check` test 160 s (136 s before); whole workspace 217 s.
+- Task 4 found two limits of libvips' EXIF writer; the owner decided both
+  (2026-12-16) and REQ-META-004, 006, AC-META-004.2 and 006.3 changed:
+  whenever libvips writes EXIF it adds `YCbCrPositioning`, `ExifVersion`,
+  `ComponentsConfiguration`, `FlashpixVersion`, `ColorSpace` and the pixel
+  dimensions, which **Remove all** now allows; and it always writes the
+  EXIF resolution, so a result without a DPI that keeps the source's EXIF
+  (S3) says 72 DPI, like a PNG. Three tests changed after red for it.
+- Task 4: libvips can't tell a PNG's `pHYs` unit (a PNG without `pHYs`
+  loads as 72 DPI too), so the core reads the chunk itself; JFIF density is
+  read from APP0 (libvips' `jpegsave` writes no JFIF). Setting `exif-data`
+  overwrites `xres`, so the DPI is set last. A non-PNG result with a DPI
+  and no source EXIF (a PNG source with `pHYs`) gets a fresh EXIF for it.
+  AC-META-005.1 runs at full size (each format's pixels compared once, the
+  other presets checked identical); 005.1, 005.3 and 006.5 were already
+  green, and the first two fail without `autorot`.
+- Test times after Task 4: `metadata` 26 s; the `check` test 160 s; whole
+  workspace 238 s.

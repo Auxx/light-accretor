@@ -3,6 +3,7 @@
 
 use rs_vips::VipsImage;
 use rs_vips::enums::ForeignKeep;
+use rs_vips::voption::{Setter, VOption};
 
 use crate::Result;
 use crate::colour::icc::Standard;
@@ -35,6 +36,12 @@ pub struct ResultMetadata {
     exif: Option<Exif>,
     xmp: Option<Vec<u8>>,
     iptc: Option<Vec<u8>>,
+    /// The DPI to set on the image (`xres`, `yres`): the result's, or 72 when
+    /// libvips writes a resolution anyway (REQ-META-006).
+    dpi: Option<f64>,
+    /// A fresh EXIF, which libvips builds from the image alone (a result
+    /// with a DPI but no EXIF of the source's): its `ColorSpace`.
+    fresh_exif: Option<&'static str>,
 }
 
 /// Decides the metadata of the result of `source` for `output`
@@ -58,10 +65,19 @@ pub fn for_result(
         exif: None,
         xmp: None,
         iptc: None,
+        dpi: None,
+        fresh_exif: None,
     };
-    // Remove all: no EXIF, XMP or IPTC (the resolution-only EXIF is
-    // REQ-META-006's, Task 4).
+    let colour_space = match &resolved.target {
+        Target::Sdr {
+            primaries: Standard::Srgb,
+        } => "1",
+        _ => "65535",
+    };
+    let dpi = dpi::of_result(source, output);
+    // Remove all: no EXIF, XMP or IPTC, but the resolution (REQ-META-004).
     if preset == Metadata::RemoveAll {
+        meta.resolution(dpi, resolved.format, colour_space);
         return Ok(meta);
     }
     let image = &source.image;
@@ -71,12 +87,6 @@ pub fn for_result(
     // back from the fields, so removing a field removes its tag: GPS for Keep
     // all but GPS (REQ-META-003, D-3.2).
     if let Some(blob) = vips::blob(image, "exif-data") {
-        let colour_space = match &resolved.target {
-            Target::Sdr {
-                primaries: Standard::Srgb,
-            } => "1",
-            _ => "65535",
-        };
         meta.exif = Some(Exif {
             blob: without_ifd1(&blob),
             drop_gps: preset == Metadata::KeepAllButGps,
@@ -95,6 +105,10 @@ pub fn for_result(
                 x.remove_properties(xmp::XMP_NOTE, "HasExtendedXMP");
                 if preset == Metadata::KeepAllButGps {
                     x.remove_properties(xmp::EXIF, "GPS");
+                }
+                // The pixels are upright (REQ-META-005, REQ-META-007).
+                if x.get_property(xmp::TIFF, "Orientation").is_some() {
+                    x.set_property(xmp::TIFF, "Orientation", "1");
                 }
                 if !x.is_empty() {
                     meta.xmp = Some(x.serialise());
@@ -115,10 +129,27 @@ pub fn for_result(
         meta.iptc = Some(iptc);
         meta.keep |= ForeignKeep::Iptc as i32;
     }
+    meta.resolution(dpi, resolved.format, colour_space);
     Ok(meta)
 }
 
 impl ResultMetadata {
+    /// Decides the resolution (REQ-META-006). libvips always writes `pHYs` in
+    /// a PNG and the EXIF resolution whenever it writes EXIF, from `xres`, so
+    /// a result without a DPI gets 72 there. Another format with a DPI gets
+    /// EXIF for it, even with nothing of the source's (D-3.2, LV-22).
+    fn resolution(&mut self, dpi: Option<f64>, format: Format, colour_space: &'static str) {
+        let png = format == Format::Png;
+        let writes_exif = !png && (self.exif.is_some() || dpi.is_some());
+        if writes_exif && self.exif.is_none() {
+            self.fresh_exif = Some(colour_space);
+            self.keep |= ForeignKeep::Exif as i32;
+        }
+        if png || writes_exif {
+            self.dpi = Some(dpi.unwrap_or(72.0));
+        }
+    }
+
     /// Sets and removes the fields on the fresh encoded copy, before `save`.
     /// The result starts with none of the source's metadata, whatever path
     /// made the image; its colour fields are not touched (D-1.6).
@@ -144,18 +175,29 @@ impl ResultMetadata {
                 }
             }
             // Stale: the colour space (REQ-META-007), and the orientation,
-            // which the upright pixels no longer have (D-3.1; REQ-META-005
-            // is Task 4).
+            // which the upright pixels no longer have (D-3.1, REQ-META-005).
             image.set_string("exif-ifd2-ColorSpace", exif.colour_space)?;
             image.set_string("exif-ifd0-Orientation", "1")?;
-            // libvips writes the EXIF orientation from this field.
-            image.set_int("orientation", 1)?;
         }
+        if let Some(colour_space) = self.fresh_exif {
+            image.set_string("exif-ifd2-ColorSpace", colour_space)?;
+        }
+        // Every result is upright (REQ-META-005, D-3.1): libvips writes the
+        // EXIF orientation and AVIF's `irot` from this field.
+        image.set_int("orientation", 1)?;
         if let Some(xmp) = &self.xmp {
             image.set_blob_copy("xmp-data", xmp)?;
         }
         if let Some(iptc) = &self.iptc {
             image.set_blob_copy("iptc-data", iptc)?;
+        }
+        // The DPI is the header's `xres` and `yres`, in pixels per mm, set
+        // last: setting `exif-data` makes libvips read the EXIF resolution
+        // into them. The pixels don't change (REQ-META-006).
+        if let Some(dpi) = self.dpi {
+            let per_mm = dpi / 25.4;
+            *image =
+                image.copy_with_opts(VOption::new().set("xres", per_mm).set("yres", per_mm))?;
         }
         Ok(())
     }
