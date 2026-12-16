@@ -1,6 +1,6 @@
 # Core, part 2b: Gain Map JPEGs
 
-> Status: **Approved** (owner, 2026-12-16)
+> Status: **In progress** (tasks 0 of 5)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2a](2026-12-16-core-2a-hdr-results-tone-mapping.md),
 > before [part 3](2026-12-15-core-3-metadata.md). Starts when part 2a is
 > merged.
