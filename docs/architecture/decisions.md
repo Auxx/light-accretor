@@ -61,9 +61,14 @@ LV-n and RV-n are the problems in
     profile (LV-4).
   - Display P3 for JPEG and WebP is embedded as a full Display P3 profile,
     not libvips' built-in `p3` (LV-7).
-  - Lossy AVIF gets matrix coefficients 9 (BT.2020) or 1 (BT.709), so it's
+    - Lossy AVIF gets matrix coefficients 9 (BT.2020) or 1 (BT.709), so it's
     coded as YCbCr (LV-8).
   - `heifsave` gets the aom encoder explicitly.
+  - HDR results are clipped to their gamut before `scRGB2CICP`, which
+    clips HLG only after the inverse OOTF (LV-6). (Part 1, 2026-12-16.)
+  - 10- and 12-bit AVIF is scaled to the full 16-bit range after
+    `heifload`, and scaled before `heifsave` so that its truncation stores
+    the nearest code (LV-24). (Part 1, 2026-12-16.)
 
   (Feasibility check, 2026-12-15.)
 - **D-1.6** **rs-vips:** metadata is changed only on a fresh `copy()`,
@@ -75,9 +80,19 @@ LV-n and RV-n are the problems in
     decoded image lazy (no `copy_memory`).
   - Parallel images would multiply the 1.2–1.6 GB peak per 36 MP image
     without being faster.
-  - On Linux, the core limits glibc's malloc arenas (`MALLOC_ARENA_MAX=2`
+    - On Linux, the core limits glibc's malloc arenas (`MALLOC_ARENA_MAX=2`
     cut the peak by 0.3–0.5 GB at the same speed) or uses another
     allocator; it's measured again in the core.
+    - Part 1 sets the limit in `init()`, before libvips starts its threads,
+    with `mallopt(M_ARENA_MAX, 2)`, unless `MALLOC_ARENA_MAX` is already
+    set (so a measurement can override it).
+  - Measured with the core (Fedora 45 in WSL 2, 20 threads, the pinned
+    libraries, 2026-12-16): S13 (36 MP) written as an HLG PNG, an HLG AVIF,
+    a PQ JPEG XL and a PQ AVIF with a long edge of 2000, three runs each.
+    glibc's default (`MALLOC_ARENA_MAX=160`, 8 per core): peak 3.1–3.4 GB,
+    16.4–16.7 s. The core's two arenas: peak 2.1–2.6 GB, 15.9–16.1 s
+    (`MALLOC_ARENA_MAX=2` from the environment: 2.0 GB, the same). Two
+    arenas stay: 0.6–1.4 GB less at the same speed.
 
   (Owner decision, 2026-12-15.)
 

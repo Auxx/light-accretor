@@ -400,16 +400,16 @@ _(My call for the split.)_
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| 1. Formats and colour | In progress | [REQ-FMT](../requirements/formats.md) written; the CLI that checks it in [REQ-CLI](../requirements/cli.md). Feasibility shown by the spike (`spikes/libvips-check`); workarounds in D-1.5 |
+| 1. Formats and colour | In progress | Core part 1 done: the core reads every supported format, recognises and decodes its colour, and writes every format with its tags, the colour primaries setting, transparency and the encoding settings (REQ-FMT-001 to 009), checked by `tests/formats.rs` and the CLI's `check`. Waiting for part 2: SDR results of HDR sources (AC-FMT-005.6) and gain map JPEG sources. Workarounds in D-1.5. The CLI ([REQ-CLI](../requirements/cli.md)) has `inspect`, `convert` and `check`, with this part's sections of the test profile |
 | 2. HDR conversions | In progress | [REQ-HDR](../requirements/hdr.md) written; the gain map's resolution settled (full, measured with the spike's `gainmap-res`). Spike's `colour.rs`, `gainmap.rs`, `tonemap.rs` are the starting point |
-| 3. Sizing | In progress | [REQ-SIZE](../requirements/sizing.md) written. Fits checked in the spike (report, Task 6) |
+| 3. Sizing | In progress | Core part 1 done: fits, crop anchors, resizing in linear light with premultiplied alpha (REQ-SIZE-001 to 005), checked by `tests/sizing.rs`. REQ-SIZE-006 (gain map JPEGs) comes with part 2 |
 | 4. Metadata | In progress | [REQ-META](../requirements/metadata.md) written. Field removal checked in the spike (report, Task 8) |
 | 5. Profiles | Not started | |
 | 6. Batches and results | Not started | |
 | 7. Preview | Not started | Waits for the rendering prototypes |
 | 8. Main window | Not started | |
 | 9. Packages | Not started | |
-| 10. CI and releases | In progress | [REQ-REL](../requirements/releases.md) written. Done: PR checks on Windows and Linux (`checks.yml`) with the title check, fmt, Clippy, tests, the libvips smoke test, the version check and the pin check; libvips pinned in `third_party/libvips.toml`, fetched on Windows, built from source and cached on Linux (REQ-REL-001 to REQ-REL-005). The conversion tests (AC-REL-001.4) come with step 2. Not started: release build, release tool, tagging (REQ-REL-006 to REQ-REL-008) |
+| 10. CI and releases | In progress | [REQ-REL](../requirements/releases.md) written. Done: PR checks on Windows and Linux (`checks.yml`) with the title check, fmt, Clippy, tests, the libvips smoke test, the version check and the pin check; libvips pinned in `third_party/libvips.toml`, fetched on Windows, built from source and cached on Linux (REQ-REL-001 to REQ-REL-005). The conversion tests (AC-REL-001.4) run with `cargo test` since core part 1 (`tests/formats.rs`, `tests/sizing.rs`, `tests/cli.rs`, which runs the CLI's `check`). Not started: release build, release tool, tagging (REQ-REL-006 to REQ-REL-008) |
 
 ### Keeping it up to date
 

@@ -8,6 +8,10 @@
 
 use std::sync::Once;
 
+// The core library carries build.rs's link flags (glib and gobject on
+// Windows, RV-1), which rs-vips alone doesn't link.
+use light_accretor as _;
+
 use rs_vips::enums::{BandFormat, ForeignHeifCompression, ForeignHeifEncoder, Interpretation};
 use rs_vips::voption::{Setter, VOption};
 use rs_vips::{Vips, VipsImage};

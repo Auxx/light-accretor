@@ -52,6 +52,7 @@ The repro commands are PowerShell, with the libvips `bin` folder on `PATH`.
 | [LV-21](#lv-21-uhdrsave-drops-xmp-and-fails-without-keep-gainmap) | Bug | `uhdrsave` | Never writes XMP (with libultrahdr 2.0.2); fails when `keep` excludes `Gainmap` | Yes |
 | [LV-22](#lv-22-dpi-only-through-exif) | Limitation | `jpegsave`, `webpload`, `heifload` | No JFIF density; WebP/AVIF loaders ignore EXIF resolution; stale Photoshop resolution kept | Maybe |
 | [LV-23](#lv-23-jxlload-decodes-lossy-jpeg-xl-with-an-icc-profile-to-8-bit-linear-srgb) | Bug | `jxlload` (+ libjxl 0.11 encoder) | Lossy JPEG XL with an ICC profile loads as clipped, banded 8-bit linear sRGB | Yes |
+| [LV-24](#lv-24-10--and-12-bit-avif-is-shifted-not-scaled) | Limitation | `heifload`, `heifsave` | 10- and 12-bit AVIF is shifted to and from 16 bit: loads 0.1% dark, saves truncated | Maybe |
 | [RV-1](#rv-1-rs-vips-links-only-libvips) | Bug | rs-vips 0.8.0 | Build script doesn't link glib/gobject on Windows | Yes (rs-vips) |
 | [RV-2](#rv-2-rs-vips-set-and-remove-change-shared-images) | Limitation | rs-vips 0.8.0 | `set_*`/`remove` change the image in place, which may be a shared, cached result | Maybe (docs) |
 
@@ -228,7 +229,11 @@ Not a bug as such: any clipping is a choice. It only matters if Light
 Accretor wants gamut mapping.
 
 **Workaround in the core:** clip to the target gamut before `scRGB2CICP`,
-if this turns out to be visible.
+if this turns out to be visible. **Part 1 (2026-12-16):** it was: the
+`patches` reference written as a 16-bit HLG Display P3 PNG was off by ΔE
+ITP 3.98 (the BT.2020 colours outside P3), so the core clips every HDR
+result to its gamut in linear light first; the same file is then within
+the Exact limit.
 
 ## LV-7: Built-in `p3` profile is the compact "sP3C"
 
@@ -619,6 +624,26 @@ set the CICP fields (as LV-13 already requires), so the file gets an enum
 colour encoding with any libjxl. For reading, check what loading a lossy
 ICC JPEG XL gives and, if it's linear, request float output ourselves;
 this needs a test once the core exists.
+
+## LV-24: 10- and 12-bit AVIF is shifted, not scaled
+
+**Kind:** Limitation. **Found in:** core part 1 (2026-12-16).
+
+- `heifload` returns 10- and 12-bit AVIF as `ushort` values shifted left
+  (10 bit: × 64, so 1023 becomes 65472, not 65535). Everything that reads
+  `ushort` as 0–65535 then sees the image about 0.1% too dark, which is up
+  to ΔE ITP 0.5 in bright PQ. S3 has `bits-per-sample` 10 and only
+  multiples of 64.
+- `heifsave` with `bitdepth` 10 or 12 keeps the top bits of 16-bit input
+  (`v >> 6`): it truncates instead of rounding. A 16-bit ramp saved
+  losslessly at 10 bit matched `v >> 6` for all 4096 values and the rounded
+  code for only 3089.
+
+**Workaround in the core:** after `heifload`, scale 10- and 12-bit images
+by 65535 / (max code << shift); before `heifsave`, scale 16-bit values to
+code · 2^shift + 2^(shift − 1), so that the truncation stores the nearest
+code. The 12-bit AVIF results of S4 and S12 went from ΔE ITP mean 0.119 to
+0.088.
 
 ## RV-1: rs-vips links only libvips
 

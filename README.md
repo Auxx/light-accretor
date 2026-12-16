@@ -56,6 +56,21 @@ cargo test --workspace
 Pull request titles become the commits on `master`, so they are plain
 sentences for users, not _Conventional Commits_ (see `CLAUDE.md`).
 
+### The test CLI
+
+`light-accretor-cli` runs the core without a UI ([REQ-CLI](docs/requirements/cli.md));
+it's a test tool, not part of the product:
+
+```sh
+cargo run --bin light-accretor-cli -- inspect samples
+cargo run --bin light-accretor-cli -- convert samples/fh.png --out out --set format=avif --set fit=long-edge --set long-edge=1024
+cargo run --bin light-accretor-cli -- check --out out/check
+```
+
+`check` writes every result of the test profile with `report.md` and
+`index.html`, the page for the browser check (MVP exit criterion 3). `out/`
+is ignored by git.
+
 ### Upgrading libvips
 
 Libraries are upgraded together on both platforms, in one change to
