@@ -7,13 +7,15 @@ pub mod compare;
 pub mod refs;
 mod report;
 pub mod tags;
+pub mod tonemap;
 
 use std::path::{Path, PathBuf};
 
 use rs_vips::enums::BandFormat;
 
 use crate::colour::icc::Standard;
-use crate::encode::Resolved;
+use crate::encode::{Resolved, Target};
+use crate::hdr::peak::{self, PeakOrigin};
 use crate::process;
 use crate::settings::{Anchor, BitDepth, Fit, Format, HdrHandling, Output, PrimariesSetting};
 use crate::sizing;
@@ -114,6 +116,9 @@ pub fn describe(source: &Source) -> Vec<String> {
             "content light level: MaxCLL {max} nits, MaxFALL {avg} nits"
         ));
     }
+    if e.is_hdr() && !e.gain_map {
+        lines.push(peak_line(source));
+    }
     if e.gain_map {
         let headroom = vips::double(img, "gainmap-hdr-capacity-max");
         let gm = img.get_gainmap().map(|g| {
@@ -171,10 +176,34 @@ pub fn describe(source: &Source) -> Vec<String> {
     lines
 }
 
+/// The peak brightness of an HDR source and where it came from (REQ-CLI-004,
+/// D-2.5). Only a source that says nothing about it is decoded.
+fn peak_line(source: &Source) -> String {
+    // Decoded only when the file doesn't state its peak.
+    let found = peak::from_file(source).and_then(|p| match p {
+        Some(p) => Ok(p),
+        None => source.decode().and_then(|w| peak::measure(&w)),
+    });
+    match found {
+        Ok(p) => format!(
+            "peak brightness: {:.0} nits ({:.2}× SDR white), from {}",
+            p.nits(),
+            p.value,
+            match p.origin {
+                PeakOrigin::ContentLightLevel => "the content light level",
+                PeakOrigin::IntensityTarget => "the JPEG XL intensity target",
+                PeakOrigin::Measured =>
+                    "measured (99.9th percentile of the brightest channel in BT.2020)",
+            }
+        ),
+        Err(e) => format!("peak brightness: unknown ({e})"),
+    }
+}
+
 // ---------------------------------------------------------------- inputs
 
 /// A source for a check: a sample file or a synthetic reference.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Input {
     /// ID (such as "S7") and path under the samples folder.
     Sample(&'static str, &'static str),
@@ -222,6 +251,16 @@ pub fn reference(name: &str) -> Option<Reference> {
 /// check). Its 8 bits only make "Auto" pick 8 bit.
 pub fn reference_encoding(output: &Output) -> Encoding {
     let hdr = matches!(output.hdr_handling(), HdrHandling::Hlg | HdrHandling::Pq);
+    reference_encoding_of(hdr)
+}
+
+/// The encoding of a reference that an SDR output tone-maps (REQ-HDR-003):
+/// an HDR one, whatever the output writes.
+pub fn hdr_reference_encoding() -> Encoding {
+    reference_encoding_of(true)
+}
+
+fn reference_encoding_of(hdr: bool) -> Encoding {
     Encoding {
         transfer: if hdr {
             Transfer::Linear
@@ -284,6 +323,28 @@ pub struct Expected {
 /// core's own resize, and for JPEG the alpha flattened onto the background
 /// in linear light (in the check's own code).
 pub fn expected(working: &Working, output: &Output) -> Result<Expected> {
+    expected_with(working, output, None)
+}
+
+/// [`expected`] for a result of `resolved`. For a tone-mapped SDR result
+/// (REQ-HDR-003) the resized source is tone-mapped by the check's own curve
+/// (`tonemap`) with the source's full-size `peak` (× SDR white), before JPEG's
+/// alpha is flattened, as the core does.
+pub fn expected_tone_mapped(
+    working: &Working,
+    output: &Output,
+    resolved: &Resolved,
+    peak: f64,
+) -> Result<Expected> {
+    let mapping = resolved.tone_map.map(|knee| (knee, peak, &resolved.target));
+    expected_with(working, output, mapping)
+}
+
+fn expected_with(
+    working: &Working,
+    output: &Output,
+    tone_map: Option<(f64, f64, &Target)>,
+) -> Result<Expected> {
     let plan = sizing::plan(
         working.width() as u32,
         working.height() as u32,
@@ -292,6 +353,9 @@ pub fn expected(working: &Working, output: &Output) -> Result<Expected> {
     );
     let sized = sizing::apply(working, &plan)?;
     let mut reference = Reference::from_working("expected", &sized)?;
+    if let Some((knee, peak, target)) = tone_map {
+        tonemap::tone_map(&mut reference, knee, peak, target)?;
+    }
     let mut alpha = match &sized.alpha {
         Some(a) => Some(
             vips::floats(a)?
@@ -419,10 +483,14 @@ pub struct Row {
     pub output: Output,
     /// Shown beside the result (the custom primaries section shows S4).
     pub beside: Option<Input>,
+    /// A reference that the output tone-maps: it is HDR, whatever the
+    /// output writes (REQ-HDR-003).
+    pub hdr_reference: bool,
 }
 
 const S1: Input = Input::Sample("S1", "resolve/pq.png");
 const S2: Input = Input::Sample("S2", "resolve/hlg.png");
+const S3: Input = Input::Sample("S3", "lr/sample.avif");
 const S4: Input = Input::Sample("S4", "lr/sample.jxl");
 const S6: Input = Input::Sample("S6", "lr/sample-sdr.jpg");
 const S7: Input = Input::Sample("S7", "fh.png");
@@ -431,6 +499,7 @@ const S10R: Input = Input::Sample("S10", "generated/android2-rotated.jpg");
 const S11: Input = Input::Sample("S11", "lr/sample-sdr2.jpg");
 const S12P: Input = Input::Sample("S12", "generated/prophoto-sdr.jxl");
 const S12D: Input = Input::Sample("S12", "generated/davinci-wg-pq.jxl");
+const S13: Input = Input::Sample("S13", "lr/sample-large.jxl");
 const S14: Input = Input::Sample("S14", "settings.png");
 
 /// The sections of the test profile that this part of the core runs; the
@@ -465,6 +534,18 @@ pub const SECTIONS: &[(&str, &str)] = &[
         "Resizing HDR",
         "No dark rings around the highlights; on an HDR display the highlights stay above SDR white.",
     ),
+    (
+        "PQ ↔ HLG",
+        "HDR display: the HLG and PQ results look like their sources (\"expected look\" in the samples README).",
+    ),
+    (
+        "Tone mapping",
+        "The SDR results look like normal SDR images: midtones as bright as the source, highlights rolled off rather than clipped flat; knee 0.5 is flatter in the highlights than 0.95.",
+    ),
+    (
+        "SDR sources, HDR outputs",
+        "The results look like their sources; on an HDR display nothing is brighter than SDR white.",
+    ),
 ];
 
 fn out(name: &str, format: Format) -> Output {
@@ -481,6 +562,7 @@ pub fn rows() -> Vec<Row> {
             input: input.clone(),
             output,
             beside: None,
+            hdr_reference: false,
         });
     };
 
@@ -545,6 +627,7 @@ pub fn rows() -> Vec<Row> {
                 } else {
                     None
                 },
+                hdr_reference: false,
             });
         }
     }
@@ -554,6 +637,7 @@ pub fn rows() -> Vec<Row> {
             input: input.clone(),
             output,
             beside: None,
+            hdr_reference: false,
         });
     };
 
@@ -635,6 +719,88 @@ pub fn rows() -> Vec<Row> {
     o.fit = Fit::LongEdge(1000);
     o.hdr = Some(HdrHandling::Pq);
     add("Resizing HDR", &S7, o);
+
+    // PQ ↔ HLG: PNG, AVIF and JPEG XL with HLG and with PQ; S13 (36 MP) with
+    // a long edge of 2000 (REQ-HDR-002).
+    for input in [&S1, &S2, &S3, &S4, &S7, &S13] {
+        for f in [Format::Png, Format::Avif, Format::JpegXl] {
+            for (name, hdr) in [("hlg", HdrHandling::Hlg), ("pq", HdrHandling::Pq)] {
+                let mut o = out(&format!("{}-{name}", f.key()), f);
+                o.hdr = Some(hdr);
+                if *input == S13 {
+                    o.fit = Fit::LongEdge(2000);
+                }
+                add("PQ ↔ HLG", input, o);
+            }
+        }
+    }
+
+    // Tone mapping: SDR PNG, JPEG and WebP at knee 0.75, S3 also at 0.5 and
+    // 0.95 (REQ-HDR-003). The references are HDR, so that they are
+    // tone-mapped and not clipped.
+    let inputs = [
+        S1.clone(),
+        S2.clone(),
+        S3.clone(),
+        S4.clone(),
+        S7.clone(),
+        S13.clone(),
+        Input::Reference("ramp"),
+        Input::Reference("patches"),
+    ];
+    for input in &inputs {
+        let knees: &[f64] = if *input == S3 {
+            &[0.75, 0.5, 0.95]
+        } else {
+            &[0.75]
+        };
+        for &knee in knees {
+            for f in [Format::Png, Format::Jpeg, Format::Webp] {
+                let mut o = out(&format!("{}-knee{}", f.key(), (knee * 100.0).round()), f);
+                o.hdr = Some(HdrHandling::Sdr);
+                o.knee = knee;
+                // S13 (36 MP) at a long edge of 2000; its peak is still the
+                // full-size image's (REQ-HDR-003).
+                if *input == S13 {
+                    o.fit = Fit::LongEdge(2000);
+                }
+                // `patches` as lossless WebP: the lossy one's 4:2:0 chroma
+                // is off at the patch corners (owner decision, 2026-12-16).
+                if f == Format::Webp && matches!(input, Input::Reference("patches")) {
+                    o.lossless = true;
+                    o.name = format!("{}-lossless", o.name);
+                }
+                v.push(Row {
+                    section: "Tone mapping",
+                    input: input.clone(),
+                    output: o,
+                    beside: None,
+                    hdr_reference: matches!(input, Input::Reference(_)),
+                });
+            }
+        }
+    }
+
+    // SDR sources, HDR outputs: each format's default HDR handling stays
+    // SDR (REQ-HDR-001); the JPEG rows come with the gain map JPEG (part 2b).
+    let mut add = |section: &'static str, input: &Input, output: Output| {
+        v.push(Row {
+            section,
+            input: input.clone(),
+            output,
+            beside: None,
+            hdr_reference: false,
+        });
+    };
+    for input in [&S10, &S14] {
+        for f in [Format::Png, Format::Avif, Format::JpegXl, Format::Webp] {
+            add(
+                "SDR sources, HDR outputs",
+                input,
+                out(&format!("{}-default-hdr", f.key()), f),
+            );
+        }
+    }
     v
 }
 
@@ -684,13 +850,15 @@ pub fn run_rows(
     let mut results = Vec::new();
     // Rows are grouped by input, so each source is decoded once.
     let mut cache: Option<(String, Result<Opened>)> = None;
+    let mut peaks = process::PeakCache::new();
     for row in rows {
         let key = row.input.label();
         if cache.as_ref().is_none_or(|(k, _)| *k != key) {
             cache = Some((key.clone(), open_input(&row.input, samples)));
+            peaks = process::PeakCache::new();
         }
         let opened = &cache.as_ref().unwrap().1;
-        let result = run_row(row, opened, samples, out);
+        let result = run_row(row, opened, &peaks, samples, out);
         progress(&format!(
             "{} {}: {} {}",
             if result.passed() { "ok  " } else { "FAIL" },
@@ -707,7 +875,13 @@ pub fn run_rows(
     Ok(results)
 }
 
-fn run_row(row: &Row, opened: &Result<Opened>, samples: &Path, out: &Path) -> RowResult {
+fn run_row(
+    row: &Row,
+    opened: &Result<Opened>,
+    peaks: &process::PeakCache,
+    samples: &Path,
+    out: &Path,
+) -> RowResult {
     let mut r = RowResult {
         row: row.clone(),
         file: None,
@@ -738,9 +912,13 @@ fn run_row(row: &Row, opened: &Result<Opened>, samples: &Path, out: &Path) -> Ro
     );
     let path = out.join(&file);
     let encoded = match &opened.source {
-        Some(s) => process::encode_result(s, &opened.working, &row.output),
+        Some(s) => process::encode_result_cached(s, &opened.working, &row.output, peaks),
         None => process::encode_working(
-            &reference_encoding(&row.output),
+            &if row.hdr_reference {
+                hdr_reference_encoding()
+            } else {
+                reference_encoding(&row.output)
+            },
             &opened.working,
             &row.output,
         ),
@@ -758,7 +936,9 @@ fn run_row(row: &Row, opened: &Result<Opened>, samples: &Path, out: &Path) -> Ro
     }
     r.file = Some(file);
     (r.width, r.height, r.bytes) = (w, h, bytes.len() as u64);
-    let expected = match expected(&opened.working, &row.output) {
+    let expected = match peak_for(&resolved, opened, peaks)
+        .and_then(|peak| expected_tone_mapped(&opened.working, &row.output, &resolved, peak))
+    {
         Ok(e) => e,
         Err(e) => {
             r.evaluation
@@ -778,7 +958,7 @@ fn run_row(row: &Row, opened: &Result<Opened>, samples: &Path, out: &Path) -> Ro
         resized,
     );
     r.evaluation = evaluate(&path, &resolved, &expected, class);
-    r.reference_file = reference_file(row, opened, &expected, out).ok();
+    r.reference_file = reference_file(row, opened, &resolved, &expected, out).ok();
     if let Some(beside) = &row.beside {
         r.beside_file = beside_file(beside, &row.output, samples, out).ok();
     }
@@ -786,10 +966,33 @@ fn run_row(row: &Row, opened: &Result<Opened>, samples: &Path, out: &Path) -> Ro
     r
 }
 
+/// The source's peak (× SDR white) for a tone-mapped result, as the core
+/// finds it (D-2.5); the check's tone mapping uses the value
+/// AC-HDR-003.3 proves. 1 when the result isn't tone-mapped.
+fn peak_for(resolved: &Resolved, opened: &Opened, peaks: &process::PeakCache) -> Result<f64> {
+    if resolved.tone_map.is_none() {
+        return Ok(1.0);
+    }
+    if let Some(p) = peaks.get() {
+        return Ok(p.value);
+    }
+    let p = match &opened.source {
+        Some(s) => peak::of_source(s, &opened.working)?,
+        None => peak::measure(&opened.working)?,
+    };
+    Ok(peaks.get_or_init(|| p).value)
+}
+
 /// The reference shown under a result: the SDR sample itself when the
 /// result isn't cropped or resized, otherwise a 16-bit PQ PNG of the
 /// expected image written by the check's own code.
-fn reference_file(row: &Row, opened: &Opened, expected: &Expected, out: &Path) -> Result<String> {
+fn reference_file(
+    row: &Row,
+    opened: &Opened,
+    resolved: &Resolved,
+    expected: &Expected,
+    out: &Path,
+) -> Result<String> {
     if let (Some(s), Input::Sample(_, file)) = (&opened.source, &row.input)
         && !s.encoding.is_hdr()
         && row.output.fit == Fit::None
@@ -814,8 +1017,13 @@ fn reference_file(row: &Row, opened: &Opened, expected: &Expected, out: &Path) -
             }
         }
     }
+    // A tone-mapped reference depends on the knee.
+    let knee = match resolved.tone_map {
+        Some(k) => format!("-knee{}", (k * 100.0).round()),
+        None => String::new(),
+    };
     let name = format!(
-        "references/{}-{}-pq.png",
+        "references/{}-{}{knee}-pq.png",
         row.input.slug(),
         plan_slug(&row.output)
     );

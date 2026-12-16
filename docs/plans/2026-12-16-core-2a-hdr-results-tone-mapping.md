@@ -1,6 +1,6 @@
 # Core, part 2a: HDR Results and Tone Mapping
 
-> Status: **Approved** (owner, 2026-12-16)
+> Status: **Done** (#8)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 1](2026-12-15-core-1-formats-sizing-cli.md),
 > before [part 2b](2026-12-16-core-2b-gain-maps.md) and
 > [part 3](2026-12-15-core-3-metadata.md). Starts when part 1 is merged.
@@ -157,4 +157,47 @@ Full checks on Windows and Fedora; MVP status for area 2; the report.
 
 ## Notes
 
-None yet.
+- Task 1: the orchestrator fixed three fields of the colour encoding after
+  green (the rendering intent only without an ICC profile, no transfer
+  function for XYB, spot colour is type 2) and added tests on S12's two
+  files.
+- Task 3 was done by the orchestrator: a few lines.
+- AC-HDR-001.1's WebP case moved from Task 4 to Task 5: an SDR WebP of an
+  HDR source needs tone mapping. _(My call.)_
+- AC-HDR-002.4 now says "a lossless AVIF": a lossy AV1 decode overshoots
+  S3's brightest pixel by 8.5% (756 nits in the file, 820 decoded). Owner
+  decision, 2026-12-16; the test changed after red for it.
+- The **Tone mapped** class uses **8 bit, converted** for lossless 8-bit
+  results (AC-HDR-003.4 changed): rounding onto the 8-bit BT.2020 grid alone
+  gives max 3.1–3.6, mean 0.54–0.79; at 16 bit the core matches the
+  reference within mean 0.003. Owner decision, 2026-12-16; the test changed
+  after red for it.
+- Task 5 also covers AC-HDR-002.4's sentence on S3's SDR result, and changed
+  `src/check/mod.rs` mechanically (one peak per source in `run_rows`). A
+  JPEG XL header the reader can't parse measures the peak instead of failing
+  the conversion. _(My call.)_ The orchestrator moved tone mapping before
+  JPEG's flattening, so that the background keeps its colour.
+- libvips caches loads by file name: tests that decode two results must give
+  them different names.
+- REQ-CLI-005's Tone mapping row changed (owner decision, 2026-12-16): S13
+  with a long edge of 2000 (the check test took 140 s with S13 at full
+  size), and `patches` as lossless WebP (lossy WebP's 4:2:0 chroma gave
+  p99 35.7 at the patches' saturated edges, against the Lossy limit of 35;
+  quality 100 gave the same). Lossless 16-bit PNG rows of HDR sources pass
+  **Exact**.
+- Fixes after the code review (2026-12-16), each with a test that failed
+  first: an SDR result of an HDR source keeps the source's sRGB or Display
+  P3 primaries (`Encoding::kept` holds the HDR rule; Adobe RGB and custom
+  HDR primaries fall back to BT.2020, _my call_); the measured peak leaves
+  out fully transparent pixels (owner decision, REQ-HDR-003 changed); the
+  JPEG XL reader ignores a box cut off at the end of the file. `inspect`
+  decodes only to measure the peak (its test was already green: the decode
+  is lazy). "SDR exports" became "SDR images" (glossary).
+- The owner's browser check of **PQ ↔ HLG**, **Tone mapping** and **SDR
+  sources, HDR outputs** passed (2026-12-16).
+- Test times (2026-12-16), whole workspace: Windows 2 min 8 s (the check
+  test 107 s, `hdr` 5 s), Fedora (WSL) 2 min 7 s with the test build (the
+  check test 91 s, `hdr` 5 s). Part 1: about 1 min on Windows (the check
+  test 45 s).
+- HDR results are computed twice: once to measure their light levels, once
+  by the saver.

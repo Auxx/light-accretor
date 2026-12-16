@@ -278,6 +278,11 @@ impl Class {
             (_, 16) => return Class::Exact,
             _ => {}
         }
+        // Tone mapping moves every value off the source's grid (REQ-HDR,
+        // the Tone mapped class).
+        if r.tone_map.is_some() {
+            return Class::Bit8Converted;
+        }
         // Lossless 8 bit: exact only for an 8-bit source with the same
         // encoding, signalled the same way (not through an ICC profile).
         let same = match (source, &r.target) {

@@ -182,7 +182,7 @@ _(My call.)_
 | Resizing HDR | `highlights`, `detail`, S7 | PQ PNG at 0.5 and 0.3, long edge 1000 |
 | Gain map resizing | S5, S8 | Gain map JPEG, box 400×400; fill 300×300 with left, centre and right |
 | PQ ↔ HLG | S1, S2, S3, S4, S7, S13 | PNG, AVIF and JPEG XL with HLG and with PQ; S13 with a long edge of 2000 |
-| Tone mapping | S1, S2, S3, S4, S7, S13, `ramp`, `patches` | SDR PNG, JPEG and WebP, knee 0.75; S3 also with knee 0.5 and 0.95 |
+| Tone mapping | S1, S2, S3, S4, S7, S13, `ramp`, `patches` | SDR PNG, JPEG and WebP, knee 0.75; S3 also with knee 0.5 and 0.95; S13 with a long edge of 2000; `patches` as lossless WebP (lossy WebP's 4:2:0 chroma misses the Lossy limit at the patches' saturated edges) |
 | Making gain map JPEGs | S1, S2, S3, S4, S7, S13, `ramp`, `patches`, `highlights` | Gain map JPEG, default settings |
 | Gain map JPEG sources | S5, S8 | PQ JPEG XL, HLG AVIF, gain map JPEG at its own size, SDR PNG and JPEG |
 | SDR sources, HDR outputs | S10, S14 | The default HDR handling of each format |
@@ -204,7 +204,7 @@ current Chrome on an HDR display (Windows with HDR on) and on an SDR display
 | Resizing HDR | no dark rings around the highlights | the highlights stay above SDR white |
 | Gain map resizing | the base images look like normal SDR pictures | the results look like their sources, and the crops line up with the bright areas |
 | PQ ↔ HLG | – | the HLG and PQ results look like their sources ("expected look") |
-| Tone mapping | the SDR results look like normal SDR exports: midtones as bright as the source, highlights rolled off rather than clipped flat; knee 0.5 is flatter in the highlights than 0.95 | – |
+| Tone mapping | the SDR results look like normal SDR images: midtones as bright as the source, highlights rolled off rather than clipped flat; knee 0.5 is flatter in the highlights than 0.95 | – |
 | Making gain map JPEGs | the base images look like the tone-mapped SDR results, not darker | each result looks like its source, highlights well above SDR white, with no halos around small bright spots |
 | Gain map JPEG sources | the SDR results look like the source's base image | the PQ, HLG and gain map results look like the source in Chrome |
 | SDR sources, HDR outputs | the results look like their sources | nothing is brighter than SDR white |

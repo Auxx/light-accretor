@@ -26,7 +26,7 @@ _(my calls, from the measurements cited)_:
 
 | Class | Results | Measured (max / p99 / mean) | Limit |
 | --- | --- | --- | --- |
-| **Tone mapped** | SDR results of HDR sources, and the base images of gain map JPEGs | – | the source tone-mapped by the test's own reference curve (REQ-HDR-003) and clipped to the result's gamut is the expected image; the result's encoding class of REQ-FMT applies (**8 bit** when lossless, **Lossy** otherwise) |
+| **Tone mapped** | SDR results of HDR sources, and the base images of gain map JPEGs | – | the source tone-mapped by the test's own reference curve (REQ-HDR-003) and clipped to the result's gamut is the expected image; the result's encoding class of REQ-FMT applies (**8 bit, converted** when lossless 8 bit, since tone mapping moves every value off the source's grid; **Lossy** otherwise) (owner decision, 2026-12-16) |
 | **Gain map** | The HDR rendition of a gain map JPEG the core made, against the source clipped to Display P3 | full-resolution map, Q 90 (`gainmap-res`, 2026-12-15): references 3.2 / 4.9 / 0.76; samples S1–S13 mean 1.4–4.4, peak kept 0.94–1.00 | references: max 5, mean 1.0; samples: mean 5.5, and the rendition's brightest value at least 0.9 of the source's |
 | **Gain map applied** | The core's own gain map application at full boost, against `UHDR2scRGB` | 0.28 / – / 0.05 (S5, S8; Task 5) | max 0.5, mean 0.1 |
 | **Gain map kept** | A gain map JPEG re-encoded from a gain map JPEG at the same size, HDR rendition against the source's | mean 2.6 (S5), 0.5 (S8) (Task 5) | mean 4.0 |
@@ -99,10 +99,13 @@ resizing changes MaxCLL too.)_
   has every value above 1000 nits at 1000 nits and every value below
   unchanged (**Exact**, lossless 16-bit PNG); written as PQ, nothing is
   clipped.
-- **AC-HDR-002.4** S3 written as an HDR PNG and AVIF with PQ has a content
-  light level whose MaxCLL is within 2% of the largest max(R,G,B) of the
-  decoded result in nits (S3's file says 704 nits); with HLG, MaxCLL is at
-  most 1000 nits. S3 written as SDR has no content light level.
+- **AC-HDR-002.4** S3 written as an HDR PNG and a lossless AVIF with PQ has
+  a content light level whose MaxCLL is within 2% of the largest max(R,G,B)
+  of the decoded result in nits (S3's file says 704 nits); with HLG, MaxCLL
+  is at most 1000 nits. S3 written as SDR has no content light level. (Lossless,
+  because MaxCLL describes the signal the core encodes; a lossy AV1 decode
+  overshoots the brightest pixel, by 8.5% for S3. Owner decision,
+  2026-12-16.)
 - **AC-HDR-002.5** S3 written as a PQ JPEG XL has an intensity target equal
   to its MaxCLL; written as HLG, 1000 nits (read with the core's own JPEG XL
   header reader, REQ-HDR-003).
@@ -132,7 +135,8 @@ the core's own, written in Rust over the pixel buffer:
   core reads from the file's header itself (LV-11); a gain map's
   `hdr-capacity-max` × SDR white; otherwise the 99.9th percentile of
   max(R,G,B) in BT.2020, measured on the full-size decoded image, before
-  resizing.
+  resizing, over the pixels that aren't fully transparent (owner decision,
+  2026-12-16).
   A peak below SDR white counts as SDR white. _(My call for the last
   sentence.)_
 
@@ -153,7 +157,10 @@ the core's own, written in Rust over the pixel buffer:
 - **AC-HDR-003.4** S3, S4, S7 and S1 written as lossless 8-bit SDR PNGs pass
   the **Tone mapped** check: they match the source tone-mapped by the test's
   own reference implementation of the curve (written from the formula
-  above, not from the core's code) within the **8 bit** limit.
+  above, not from the core's code) within the **8 bit, converted** limit.
+  (Not **8 bit**: rounding a smooth HDR source onto the 8-bit BT.2020 grid
+  alone gives max 3.1–3.6, mean 0.54–0.79, while the same results at 16 bit
+  match within mean 0.003. Owner decision, 2026-12-16.)
 - **AC-HDR-003.5** Tone mapping doesn't darken the picture: the mean
   luminance of S3's and S7's SDR results is within 10% of the same source
   simply clipped at SDR white (the feasibility check measured 0.26 against

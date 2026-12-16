@@ -22,6 +22,8 @@ pub mod check;
 pub mod colour;
 pub mod encode;
 mod error;
+pub mod hdr;
+pub mod jxl;
 pub mod process;
 pub mod settings;
 pub mod sizing;

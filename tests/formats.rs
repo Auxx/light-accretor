@@ -802,6 +802,35 @@ fn ac_fmt_005_5_hdr_jpeg_xl_is_always_16_bit() {
 }
 
 #[test]
+fn ac_fmt_005_6_an_sdr_jpeg_of_an_hdr_source_has_no_gain_map() {
+    // S1, S2, S3, S4 and S7; S13 (36 MP) takes the same path as S4.
+    let dir = temp();
+    for file in [
+        "resolve/pq.png",
+        "resolve/hlg.png",
+        "lr/sample.avif",
+        "lr/sample.jxl",
+        "fh.png",
+    ] {
+        let s = open(file);
+        assert!(s.encoding.is_hdr(), "{file} is an HDR source");
+        let mut o = output("sdr-jpeg", Format::Jpeg);
+        o.hdr = Some(HdrHandling::Sdr);
+        let (path, r) = result_of(&s, &o, dir.path());
+        assert!(matches!(r.target, Target::Sdr { .. }), "{file}");
+        let loaded = Source::open(&path).unwrap();
+        assert_eq!(loaded.loader, "jpegload", "{file}");
+        assert!(!loaded.encoding.gain_map, "{file}");
+        assert!(!loaded.encoding.is_hdr(), "{file}");
+        let gain_map_fields: Vec<String> = vips::fields(&loaded.image)
+            .into_iter()
+            .filter(|f| f.starts_with("gainmap"))
+            .collect();
+        assert!(gain_map_fields.is_empty(), "{file}: {gain_map_fields:?}");
+    }
+}
+
+#[test]
 fn ac_fmt_005_7_too_large_for_webp() {
     init();
     let dir = temp();
