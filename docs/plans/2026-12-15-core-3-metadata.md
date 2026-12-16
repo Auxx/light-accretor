@@ -1,6 +1,6 @@
 # Core, part 3: Metadata
 
-> Status: **In progress** (tasks 2 of 6); approved (owner, 2026-12-16)
+> Status: **In progress** (tasks 3 of 6); approved (owner, 2026-12-16)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2b](2026-12-16-core-2b-gain-maps.md).
 > Starts when part 2b is merged (REQ-META-008 needs gain map JPEGs).
 
@@ -217,8 +217,23 @@ both; MVP status for area 4 and step 2 marked done; the report.
   comments and unused `xmlns:` declarations. Adobe's HDR schema is
   `http://ns.adobe.com/hdr-metadata/1.0/` (prefix `hdr_metadata`, in S3).
   No sample has `exif:GPS…` or `tiff:Orientation` in its XMP; the tests add
-  them. S10's XMP (read as a whole) has `xmpNote:HasExtendedXMP` and, in a
-  second description, `GCamera:shot_log_data`, which a cleaned packet keeps.
+  them. S10's XMP is only `xmpNote:HasExtendedXMP`, so cleaned it is empty;
+  S10 rotated's (rewritten by exiftool) also has `GCamera:shot_log_data`,
+  which a cleaned packet keeps.
 - Task 2: S6's `iptc-data` starts with `Photoshop 3.0\0` and holds
   resources 1005 and 1036, no IPTC-NAA; S10 has an EXIF thumbnail (IFD1);
   every sample's EXIF is little-endian.
+- Task 3: libvips re-reads the `exif-ifdN-*` fields when `exif-data` is
+  set and writes back only the tags that still have a field, so the core
+  sets the source's blob (with IFD0's link to IFD1 cut) and then removes
+  `exif-ifd1-*`, `jpeg-thumbnail-data` and, for Keep all but GPS,
+  `exif-ifd3-*`. libvips updates `PixelXDimension` and `PixelYDimension`
+  itself. An unreadable source XMP packet is dropped with a warning rather
+  than failing the result. _(My call.)_
+- Task 3 also sets EXIF `Orientation` 1 where a result has EXIF (part of
+  REQ-META-005, Task 4's): without it the `check` test's S10 rotated
+  results came back sideways. Two of its tests changed after red, on a
+  wrong premise about the samples (S10 and S10 rotated have different
+  XMP), not to fit the code.
+- Test times after Task 3 (Windows, dev profile): `metadata` 9 s; the
+  `check` test 160 s (136 s before); whole workspace 217 s.
