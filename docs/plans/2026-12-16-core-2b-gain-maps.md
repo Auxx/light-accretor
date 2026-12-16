@@ -1,6 +1,6 @@
 # Core, part 2b: Gain Map JPEGs
 
-> Status: **In progress** (tasks 1 of 5)
+> Status: **In progress** (tasks 2 of 5)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2a](2026-12-16-core-2a-hdr-results-tone-mapping.md),
 > before [part 3](2026-12-15-core-3-metadata.md). Starts when part 2a is
 > merged.
@@ -155,4 +155,20 @@ report.
 
 ## Notes
 
-None yet.
+- Task 1 ran in a worktree made from `master`; the orchestrator brought its
+  two files onto the branch. `apply` works in the base image's own colour
+  primaries (linear, 1.0 = SDR white); the caller converts. _(My call.)_
+- Task 2: `Resolved` has a `gain_map` flag; a gain map JPEG's target is SDR
+  Display P3 with the knee. The base image is tone-mapped then flattened,
+  the HDR side flattened, so the background's gain is 0. _(My calls.)_
+- Task 2, measured (ΔE ITP max / p99 / mean; peak kept). **Gain map**
+  check: `ramp` 3.34 / 1.71 / 0.31, `patches` 3.19 / 3.19 / 0.79,
+  `highlights` 1.88 / 0.71 / 0.08; S1 mean 3.36, peak 1.00; S2 3.84, 0.99;
+  S3 2.28, 0.98; S4 2.12, 0.99; S7 1.41, 1.01; S13 2.26, 0.95. Base images,
+  **Lossy**: p99 5.6–17.0, mean 1.4–3.8.
+- S13 → gain map JPEG, release CLI on Windows: 1.40 s end to end (decode,
+  peak, both passes and `uhdrsave` at Q 90), peak working set 1219 MB,
+  7.3 MB file; the spike's 0.7 s and 1.2 GB were for the half-resolution
+  gain map step alone.
+- `formats::ac_fmt_008_6_lower_effort_is_larger_and_faster` (a timing test)
+  failed once under a loaded machine and passed on its own.
