@@ -1,0 +1,459 @@
+//! REQ-SIZE: sizing (docs/requirements/sizing.md). Tests are named after
+//! the acceptance criteria they prove.
+//!
+//! Waiting for part 2 (REQ-HDR): REQ-SIZE-006, resizing gain map JPEGs.
+
+mod common;
+
+use common::*;
+use light_accretor::check::{self, Class, refs};
+use light_accretor::settings::{Anchor, Fit, Format, HdrHandling, Output};
+use light_accretor::sizing::{self, plan};
+use light_accretor::source::Working;
+use light_accretor::{Error, process, vips};
+use rs_vips::VipsImage;
+use rs_vips::enums::{Interpretation, Kernel};
+use rs_vips::voption::{Setter, VOption};
+
+fn working(data: &[f32], w: usize, h: usize, alpha: Option<&[f32]>) -> Working {
+    init();
+    Working {
+        rgb: vips::from_floats(data, w, h, 3, Interpretation::Scrgb).unwrap(),
+        alpha: alpha.map(|a| vips::from_floats(a, w, h, 1, Interpretation::Multiband).unwrap()),
+    }
+}
+
+fn sized(w: &Working, fit: Fit, anchor: Anchor) -> Working {
+    let p = plan(w.width() as u32, w.height() as u32, fit, anchor);
+    let out = sizing::apply(w, &p).unwrap();
+    assert_eq!(
+        (out.width() as u32, out.height() as u32),
+        p.size(),
+        "the image has the planned size"
+    );
+    out
+}
+
+fn bx(w: Option<u32>, h: Option<u32>) -> Fit {
+    Fit::Box {
+        width: w,
+        height: h,
+    }
+}
+
+fn fill(width: u32, height: u32) -> Fit {
+    Fit::Fill { width, height }
+}
+
+// ---------------------------------------------------------------- REQ-SIZE-001
+
+#[test]
+fn ac_size_001_1_no_fit_keeps_the_size() {
+    let dir = temp();
+    for (file, format, size) in [
+        ("android2.jpg", Format::Jpeg, (3072, 4080)),
+        ("fh.png", Format::Png, (3840, 2160)),
+    ] {
+        let s = open(file);
+        let mut o = output("none", format);
+        if format == Format::Png {
+            o.hdr = Some(HdrHandling::Pq);
+        }
+        o.effort = format.effort_range().map(|(lo, _, _)| lo);
+        let r = write(&s, &s.decode().unwrap(), &o, dir.path());
+        let img = VipsImage::new_from_file(r.path.to_str().unwrap()).unwrap();
+        assert_eq!((img.get_width(), img.get_height()), size, "{file}");
+    }
+}
+
+#[test]
+fn ac_size_001_2_bad_fits_are_errors_and_write_nothing() {
+    let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+        list.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    for (list, key) in [
+        (&[("fit", "box")][..], "width"),
+        (&[("fit", "fill"), ("width", "500")][..], "height"),
+        (&[("fit", "long-edge"), ("long-edge", "0")][..], "long-edge"),
+        (&[("fit", "percent"), ("percent", "0")][..], "percent"),
+        (&[("fit", "percent"), ("percent", "101")][..], "percent"),
+    ] {
+        let mut all = pairs(&[("format", "png")]);
+        all.extend(pairs(list));
+        let e = Output::from_pairs("o", &all).unwrap_err().to_string();
+        assert!(e.contains(key), "{list:?}: {e}");
+    }
+    // The core itself refuses them too, before writing anything.
+    let s = open("settings.png");
+    let w = s.decode().unwrap();
+    let dir = temp();
+    for fit in [
+        bx(None, None),
+        Fit::LongEdge(0),
+        Fit::Percent(0),
+        Fit::Percent(101),
+    ] {
+        let mut o = output("bad", Format::Png);
+        o.fit = fit;
+        let path = dir.path().join("bad.png");
+        let e = process::process_output(&s, &w, &o, &path).unwrap_err();
+        assert!(matches!(e, Error::Setting { .. }), "{fit:?}: {e}");
+        assert!(!path.exists());
+    }
+}
+
+// ---------------------------------------------------------------- REQ-SIZE-002
+
+#[test]
+fn ac_size_002_1_result_sizes() {
+    // (fit, S7, S10 rotated, S14, S14 cropped to 24×12)
+    type Row = (Fit, [(u32, u32); 4]);
+    let table: [Row; 11] = [
+        (
+            bx(Some(1000), Some(1000)),
+            [(1000, 563), (1000, 753), (24, 24), (24, 12)],
+        ),
+        (
+            Fit::LongEdge(1000),
+            [(1000, 563), (1000, 753), (24, 24), (24, 12)],
+        ),
+        (Fit::Percent(25), [(960, 540), (1020, 768), (6, 6), (6, 3)]),
+        (fill(500, 500), [(500, 500), (500, 500), (24, 24), (24, 12)]),
+        (
+            bx(Some(1000), None),
+            [(1000, 563), (1000, 753), (24, 24), (24, 12)],
+        ),
+        (
+            bx(None, Some(500)),
+            [(889, 500), (664, 500), (24, 24), (24, 12)],
+        ),
+        (
+            Fit::LongEdge(5000),
+            [(3840, 2160), (4080, 3072), (24, 24), (24, 12)],
+        ),
+        (
+            fill(1000, 300),
+            [(1000, 300), (1000, 300), (24, 24), (24, 12)],
+        ),
+        (fill(12, 12), [(12, 12), (12, 12), (12, 12), (12, 12)]),
+        (fill(20, 500), [(20, 500), (20, 500), (20, 24), (20, 12)]),
+        (Fit::None, [(3840, 2160), (4080, 3072), (24, 24), (24, 12)]),
+    ];
+    let s10 = open("generated/android2-rotated.jpg");
+    let upright = s10.upright_size();
+    assert_eq!(upright, (4080, 3072));
+    let sources = [
+        (3840, 2160),
+        (upright.0 as u32, upright.1 as u32),
+        (24, 24),
+        (24, 12),
+    ];
+    for (fit, sizes) in table {
+        for ((w, h), want) in sources.iter().zip(sizes) {
+            assert_eq!(
+                plan(*w, *h, fit, Anchor::Centre).size(),
+                want,
+                "{fit:?} on {w}×{h}"
+            );
+        }
+    }
+    // The pipeline gives the planned sizes on S14 and its 24×12 crop.
+    let s14 = open("settings.png").decode().unwrap();
+    let crop = Working {
+        rgb: s14.rgb.extract_area(0, 6, 24, 12).unwrap(),
+        alpha: s14
+            .alpha
+            .as_ref()
+            .map(|a| a.extract_area(0, 6, 24, 12).unwrap()),
+    };
+    for (fit, sizes) in table {
+        for (w, want) in [(&s14, sizes[2]), (&crop, sizes[3])] {
+            let out = sized(w, fit, Anchor::Centre);
+            assert_eq!((out.width() as u32, out.height() as u32), want, "{fit:?}");
+        }
+    }
+}
+
+#[test]
+fn ac_size_002_2_no_resampling_at_scale_1() {
+    let s = open("fh.png");
+    let w = s.decode().unwrap();
+    let dir = temp();
+    for (name, fit) in [("none", Fit::None), ("big-box", bx(Some(5000), Some(5000)))] {
+        let mut o = output(name, Format::Png);
+        o.fit = fit;
+        o.hdr = Some(HdrHandling::Pq);
+        o.effort = Some(1);
+        let r = write(&s, &w, &o, dir.path());
+        assert_eq!((r.width, r.height), (3840, 2160));
+        assert_passes(
+            name,
+            &r.path,
+            &r.resolved,
+            &check::expected(&w, &o).unwrap(),
+            Class::Exact,
+        );
+    }
+}
+
+#[test]
+fn ac_size_002_3_never_enlarges_a_fill() {
+    for ((w, h), want) in [((1000, 300), (500, 300)), ((300, 200), (300, 200))] {
+        let data = vec![0.5f32; w * h * 3];
+        let out = sized(&working(&data, w, h, None), fill(500, 500), Anchor::Centre);
+        assert_eq!((out.width() as u32, out.height() as u32), want, "{w}×{h}");
+    }
+}
+
+// ---------------------------------------------------------------- REQ-SIZE-003
+
+fn ramp(w: usize, h: usize, horizontal: bool) -> Working {
+    let mut data = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            let v = if horizontal {
+                x as f32 / (w - 1) as f32
+            } else {
+                y as f32 / (h - 1) as f32
+            };
+            data.extend_from_slice(&[v; 3]);
+        }
+    }
+    working(&data, w, h, None)
+}
+
+fn pixels(w: &Working) -> Vec<f32> {
+    vips::floats(&w.rgb).unwrap()
+}
+
+#[test]
+fn ac_size_003_1_horizontal_anchors() {
+    let r = ramp(2000, 1000, true);
+    let scaled = pixels(&sized(&r, Fit::Percent(50), Anchor::Centre));
+    for (anchor, x0) in [
+        (Anchor::Left, 0),
+        (Anchor::Centre, 250),
+        (Anchor::Right, 500),
+    ] {
+        let out = pixels(&sized(&r, fill(500, 500), anchor));
+        for y in 0..500 {
+            let got = out[3 * (y * 500)];
+            let want = scaled[3 * (y * 1000 + x0)];
+            assert!(
+                (got - want).abs() < 1e-6,
+                "{anchor:?} row {y}: {got} vs {want}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ac_size_003_2_vertical_anchors() {
+    let r = ramp(1000, 2000, false);
+    let scaled = pixels(&sized(&r, Fit::Percent(50), Anchor::Centre));
+    for (anchor, y0) in [
+        (Anchor::Top, 0),
+        (Anchor::Centre, 250),
+        (Anchor::Bottom, 500),
+    ] {
+        let out = pixels(&sized(&r, fill(500, 500), anchor));
+        for x in 0..500 {
+            let got = out[3 * x];
+            let want = scaled[3 * (y0 * 500 + x)];
+            assert!(
+                (got - want).abs() < 1e-6,
+                "{anchor:?} column {x}: {got} vs {want}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ac_size_003_3_the_uncropped_side_doesnt_matter() {
+    let r = ramp(2000, 1000, true);
+    use Anchor::*;
+    for group in [
+        [TopLeft, Left, BottomLeft],
+        [Top, Centre, Bottom],
+        [TopRight, Right, BottomRight],
+    ] {
+        let results: Vec<Vec<f32>> = group
+            .iter()
+            .map(|a| pixels(&sized(&r, fill(500, 500), *a)))
+            .collect();
+        assert!(
+            results[0] == results[1] && results[1] == results[2],
+            "{group:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------- REQ-SIZE-004
+
+#[test]
+fn ac_size_004_1_highlights_survive_without_rings() {
+    let r = refs::highlights();
+    let w = r.to_working().unwrap();
+    for p in [50, 30] {
+        let out = pixels(&sized(&w, Fit::Percent(p), Anchor::Centre));
+        let min = out.iter().copied().fold(f32::MAX, f32::min);
+        let max = out.iter().copied().fold(f32::MIN, f32::max);
+        assert!(min >= 0.05, "{p}%: the darkest pixel is {min}");
+        assert!(max >= 9.0, "{p}%: the brightest pixel is {max}");
+    }
+}
+
+/// Each quadrant's average of the detail reference (first channel), with a
+/// margin at the quadrant borders.
+fn quadrants(data: &[f32], w: usize, h: usize) -> [f64; 4] {
+    let mean = |qx: usize, qy: usize| {
+        let (mx, my) = (w / 16, h / 16);
+        let (x0, y0) = (qx * w / 2 + mx, qy * h / 2 + my);
+        let (x1, y1) = (x0 + w / 2 - 2 * mx, y0 + h / 2 - 2 * my);
+        let mut s = 0.0;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                s += data[3 * (y * w + x)] as f64;
+            }
+        }
+        s / ((x1 - x0) * (y1 - y0)) as f64
+    };
+    [mean(0, 0), mean(1, 0), mean(0, 1), mean(1, 1)]
+}
+
+#[test]
+fn ac_size_004_2_fine_detail_keeps_its_brightness() {
+    let r = refs::detail();
+    let want = quadrants(&r.data, r.width, r.height);
+    let w = r.to_working().unwrap();
+    for p in [50.0, 30.0, 12.5] {
+        let fit = Fit::Box {
+            width: Some((512.0 * p / 100.0) as u32),
+            height: None,
+        };
+        let out = sized(&w, fit, Anchor::Centre);
+        let data = pixels(&out);
+        assert!(data.iter().all(|v| v.is_finite()), "{p}%: NaN or infinity");
+        let got = quadrants(&data, out.width() as usize, out.height() as usize);
+        for q in 0..4 {
+            let err = (got[q] - want[q]).abs() / want[q];
+            assert!(
+                err <= 0.005,
+                "{p}%: quadrant {q} is off by {:.2}%",
+                100.0 * err
+            );
+        }
+    }
+}
+
+#[test]
+fn ac_size_004_3_s7_keeps_its_highlights() {
+    let s = open("fh.png");
+    let mut o = output("pq", Format::Png);
+    o.fit = Fit::LongEdge(1000);
+    o.hdr = Some(HdrHandling::Pq);
+    let dir = temp();
+    let r = write(&s, &s.decode().unwrap(), &o, dir.path());
+    let d = check::decode_result(&r.path).unwrap();
+    let peak = d
+        .rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|p| p[0].max(p[1]).max(p[2]))
+        .fold(0.0f32, f32::max);
+    assert!(peak > 2.0, "peak {peak}× SDR white");
+}
+
+#[test]
+fn ac_size_004_4_resizing_pq_values_would_lose_brightness() {
+    init();
+    let r = refs::detail();
+    let w = r.to_working().unwrap();
+    let pq = w
+        .rgb
+        .scRGB2CICP_with_opts(
+            VOption::new()
+                .set("colour_primaries", 9)
+                .set("transfer_characteristics", 16)
+                .set("depth", 16),
+        )
+        .unwrap();
+    let small = pq
+        .resize_with_opts(0.5, VOption::new().set("kernel", Kernel::Mitchell as i32))
+        .unwrap();
+    let decoded = light_accretor::source::decode(&small, &open("fh.png").encoding).unwrap();
+    let data = pixels(&decoded);
+    let got = quadrants(&data, decoded.width() as usize, decoded.height() as usize);
+    let want = quadrants(&r.data, r.width, r.height);
+    let worst = (0..4)
+        .map(|q| (want[q] - got[q]) / want[q])
+        .fold(0.0, f64::max);
+    assert!(
+        worst > 0.2,
+        "resizing PQ values lost only {:.1}%",
+        100.0 * worst
+    );
+}
+
+// ---------------------------------------------------------------- REQ-SIZE-005
+
+#[test]
+fn ac_size_005_1_transparent_colour_doesnt_bleed() {
+    let (w, h) = (64, 64);
+    let mut data = Vec::with_capacity(w * h * 3);
+    let mut alpha = Vec::with_capacity(w * h);
+    for _ in 0..h {
+        for x in 0..w {
+            let left = x < w / 2;
+            data.extend_from_slice(if left {
+                &[1.0, 0.0, 0.0]
+            } else {
+                &[0.0, 1.0, 0.0]
+            });
+            alpha.push(if left { 1.0 } else { 0.0 });
+        }
+    }
+    let out = sized(
+        &working(&data, w, h, Some(&alpha)),
+        Fit::Percent(50),
+        Anchor::Centre,
+    );
+    let rgb = pixels(&out);
+    let a = vips::floats(out.alpha.as_ref().unwrap()).unwrap();
+    for (i, a) in a.iter().enumerate() {
+        if *a >= 1.0 / 255.0 {
+            let (r, g) = (rgb[3 * i], rgb[3 * i + 1]);
+            assert!(g <= 0.01 * r, "pixel {i}: alpha {a}, red {r}, green {g}");
+        }
+    }
+}
+
+#[test]
+fn ac_size_005_2_s14_keeps_its_alpha_shape() {
+    let s = open("settings.png");
+    let mut o = output("png-25", Format::Png);
+    o.fit = Fit::Percent(25);
+    let dir = temp();
+    let r = write(&s, &s.decode().unwrap(), &o, dir.path());
+    let img = VipsImage::new_from_file(r.path.to_str().unwrap()).unwrap();
+    assert_eq!(
+        (img.get_width(), img.get_height(), img.get_bands()),
+        (6, 6, 4)
+    );
+    let px = img.write_to_memory();
+    // Mitchell reaches the gear's teeth from the corners at 25%, which
+    // leaves at most a trace of alpha there.
+    for (x, y) in [(0, 0), (5, 0), (0, 5), (5, 5)] {
+        let a = px[4 * (y * 6 + x) + 3];
+        assert!(a <= 2, "corner {x},{y} has alpha {a}");
+    }
+    for p in px.as_chunks::<4>().0.iter().filter(|p| p[3] > 0) {
+        assert!(
+            p[..3].iter().all(|v| *v <= 2),
+            "an icon pixel isn't black: {p:?}"
+        );
+    }
+}

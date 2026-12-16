@@ -3,16 +3,40 @@ name = "light-accretor"
 version = "0.1.0"
 edition = "2024"
 
-[dependencies]
+# The core is a library (src/lib.rs). The app's binary (src/main.rs) is a
+# stub until MVP step 5; the CLI (src/bin/light-accretor-cli.rs) is a test
+# tool that isn't packaged (REQ-CLI-001).
+[[bin]]
+name = "light-accretor-cli"
+path = "src/bin/light-accretor-cli.rs"
 
-# Only the libvips smoke test uses libvips so far (AC-REL-001.3); rs-vips
-# moves to [dependencies] with the core (MVP step 2).
-[dev-dependencies]
+[dependencies]
 rs-vips = "=0.8.0"
+anyhow = "1"
+thiserror = "1"
+log = "0.4"
+clap = { version = "4", features = ["derive"] }
 toml = "1"
+# The check's own PQ PNG writer, and its PNG chunk reader (REQ-CLI-005).
+png = "0.18"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
 
 [build-dependencies]
 pkg-config = "0.3"
+
+# The check's per-pixel maths (ΔE ITP on 12 MP and larger images) is far too
+# slow unoptimised, so tests and debug builds of this package are optimised;
+# dependencies are too, since libvips' Rust wrapper sits in every hot path.
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 2
 
 # The release tool is part of the workspace. The spikes are separate Cargo
 # packages, not part of the product.

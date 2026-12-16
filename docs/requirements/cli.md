@@ -24,8 +24,9 @@ The CLI is a binary, `light-accretor-cli`, built from the workspace with
 libvips of REQ-REL-003 and REQ-REL-004. It has three commands, `inspect`,
 `convert` and `check`, plus `--help` and `--version` (the app's version and
 libvips'). Errors go to stderr; the exit code is 0 when everything
-succeeded, 1 when any source image or check failed, and 2 for a usage error.
-_(My call.)_
+succeeded, 1 when any source image or check failed, and 2 for a usage error,
+which includes an unknown setting or a value outside its range
+(REQ-CLI-002). _(My call.)_
 
 **Acceptance criteria**
 

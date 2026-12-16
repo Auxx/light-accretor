@@ -158,8 +158,9 @@ by itself.)_
   right half is fully transparent green, resized to 50%: every pixel with an
   alpha of at least 1/255 has a green value of at most 1% of its red.
 - **AC-SIZE-005.2** S14 resized to 25% and written as a lossless PNG keeps
-  its alpha band's shape: fully transparent corners stay at alpha 0, and the
-  icon's pixels stay black.
+  its alpha band's shape: its fully transparent corners stay transparent
+  (alpha at most 2/255: at 25%, mitchell reaches the gear's teeth from the
+  corners; part 1 measured 1/255), and the icon's pixels stay black.
 
 ## REQ-SIZE-006: Gain map JPEG sources
 

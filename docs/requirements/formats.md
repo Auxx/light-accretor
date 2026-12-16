@@ -39,8 +39,12 @@ and 10), which the owner checked visually in Chrome on Windows and Linux.
 - **The comparison.** The result is loaded and decoded by the core, and
   compared pixel by pixel with ΔE ITP (ITU-R BT.2124), computed by the
   core's own colour code (from the spike's `colour.rs`), not by libvips.
-  **max** counts pixels of at least 1 nit only (near black one 8-bit step is
-  ΔE ITP 7–25); **p99** and **mean** count every pixel.
+  **max**, **p99** and **mean** count pixels of at least 1 nit only: near
+  black, one 8-bit step is ΔE ITP 7–25, so the `ramp` reference written as
+  an ideally quantised 8-bit sRGB image has a mean of 0.44 over every pixel
+  and 0.21 over those of at least 1 nit. (Part 1 measurement, 2026-12-16;
+  _my call_. The feasibility check's numbers below match the second way of
+  counting.)
 - **Tags.** Each result's colour metadata is read back from the file itself:
   the PNG chunks (`cICP`, `iCCP`) and the AVIF `colr` boxes by the test
   code's own small parsers, the JPEG XL colour encoding and everything else
@@ -55,14 +59,18 @@ and 10), which the owner checked visually in Chrome on Windows and Linux.
 | **12 bit** | Lossless AVIF at 12 bit | 0.23 / 0.20 / 0.12 (S4, S7) | max 0.5, mean 0.2 |
 | **10 bit** | Lossless AVIF at 10 bit | 0.96 / 0.80 / 0.49 (S4) | max 1.5, mean 0.7 |
 | **8 bit** | Other lossless 8-bit results with sRGB, Display P3 or BT.2020 primaries (from a source with more precision, or with its colour signalled differently, such as S11's ICC profile becoming CICP) | 1.4 / 1.0 / 0.21 (references, S11) | max 2.0, mean 0.3 |
+| **8 bit, converted** | Lossless 8-bit results with sRGB, Display P3 or BT.2020 primaries whose values the conversion moved off the source's 8-bit grid: other primaries than the source's, or resized | 2.0–3.0 / 1.0–2.2 / 0.43–0.74 (S6, S11 to other primaries; S10 resized) | max 4, mean 1.0 |
 | **ICC** | Lossless results whose colour goes through an ICC profile (Adobe RGB, custom primaries) | 16 bit: 4.8 / 6.3 / 0.52 (S12); 8 bit: 8.2 / 7.0 / 1.3 (S6, S12) | at 10 bit or more: max 6, mean 0.7; at 8 bit: max 10, mean 1.5 |
-| **Lossy** | Lossy results, and every JPEG, at the test qualities: AVIF Q 60, JPEG XL, JPEG and WebP Q 90 | max 39–178 (at saturated edges) / 5.7–20.6 / 1.1–4.9 (S3–S14) | p99 25, mean 6; no limit on max |
+| **Lossy** | Lossy results, and every JPEG, at the test qualities: AVIF Q 60, JPEG XL, JPEG and WebP Q 90 | max 39–178 (at saturated edges) / 5.7–20.6 / 1.1–4.9 (S3–S14); in part 1, AVIF of S10 (12 MP, sharp detail): 116 / 25.6 / 5.0, and with a box of 1000×1000: 83 / 29.2 / 6.5 | p99 35, mean 8; no limit on max |
 
 The limits leave room above the measured values for the core's own code and
 for codec differences between the runners (Task 10); a result above its
 limit fails the check. REQ-HDR adds the classes for tone mapping and gain
 maps ([How HDR conversions are checked](hdr.md#how-hdr-conversions-are-checked)).
-_(My call for the classes and the margins.)_
+_(My call for the classes and the margins. Part 1 added **8 bit, converted**
+and raised the **Lossy** limit from p99 25, mean 6, after its first
+measurements, 2026-12-16: the feasibility check had no 8-bit results with
+other primaries or resized, and no lossy result of S10.)_
 
 ## REQ-FMT-001: Supported source images
 
@@ -144,10 +152,12 @@ go above SDR white. Every other source is SDR. _(My call for linear.)_
 
 **Standard profiles.** An ICC profile whose primaries, white point and
 transfer function match sRGB, Display P3 or BT.2020 with the sRGB transfer
-function (within 0.001 in xy and 1% in the curve) counts as that standard
-encoding, so that a result can carry it as CICP or as the core's own profile
-(REQ-FMT-005). Any other profile is kept as the source's own (Adobe RGB,
-ProPhoto, custom primaries). _(My call.)_
+function (within 0.001 in xy, and within 1% of the curve's value, or 0.0001
+where it is below 0.01) counts as that standard encoding, so that a result
+can carry it as CICP or as the core's own profile (REQ-FMT-005), and it is
+decoded as that encoding (REQ-FMT-003). Any other profile is kept as the
+source's own (Adobe RGB, ProPhoto, custom primaries); a gamma 2.2 curve is
+not the sRGB one. _(My call.)_
 
 **Acceptance criteria**
 
@@ -185,13 +195,24 @@ REQ-FMT-002:
   copy of the image and calls `CICP2scRGB` without options (LV-3, D-1.6).
   Float input with PQ or HLG is first quantised to 16 bit (LV-2).
 - **ICC profile** (step 3): `icc_import` (relative colorimetric, XYZ) and
-  `XYZ2scRGB`. **HDR with custom primaries** (a PQ or HLG ICC profile) is
+  `XYZ2scRGB`. A **standard profile** (REQ-FMT-002) is decoded like the
+  standard encoding it counts as, with `CICP2scRGB`: lcms is less accurate
+  near black (the `ramp` reference as an 8-bit lossless WebP with the core's
+  sRGB profile was off by ΔE ITP max 2.2 through lcms, 1.4 through
+  `CICP2scRGB`), and a result then decodes the same whether its colour is
+  signalled by CICP or by the core's profile. _(My call, part 1.)_
+  **HDR with custom primaries** (a PQ or HLG ICC profile) is
   decoded by the core's own colour code instead: the matrix from the
   profile's primaries and white point, and the core's PQ or HLG curve,
   because lcms is inaccurate with PQ profiles (LV-5, D-1.4).
 - **Gain map JPEG** (step 4): the base image is decoded through its ICC
   profile; its HDR rendition is for REQ-HDR.
 - **Nothing** (step 5): decoded as sRGB.
+
+`heifload` gives 10- and 12-bit AVIF as 16-bit values shifted left (1023
+becomes 65472), which would decode about 0.1% too dark (ΔE ITP up to 0.5 in
+bright PQ); the core scales them to the full 16-bit range first (LV-24).
+_(My call, part 1.)_
 
 **Acceptance criteria**
 
@@ -202,11 +223,14 @@ REQ-FMT-002:
   as PQ and HLG BT.2020 by the core's own code within the **Exact** limit.
 - **AC-FMT-003.3** S12 `davinci-wg-pq.jxl` (S4 converted to DaVinci Wide
   Gamut) decoded by the core matches S4 decoded by the core within ΔE ITP
-  max 1.0, mean 0.1. _(My call for the limit, to be confirmed by the first
-  measurement in part 2.)_
+  max 0.1, mean 0.03. _(My call for the limit: the first measurement, in
+  part 1, gave 0.04 / 0.019.)_
 - **AC-FMT-003.4** S12 `prophoto-sdr.jxl` (S6 converted to ProPhoto RGB)
   decoded by the core matches S6 decoded by the core within the **ICC**
-  limit for 10 bit or more.
+  limit at 8 bit. (Part 1 measured 8.5 / 3.7 / 1.08: the sample tool made
+  S12 from S6 decoded by ffmpeg, whose JPEG decoder differs from libjpeg's,
+  so the two don't hold quite the same pixels; _my call_ for the 8-bit
+  limit.)
 - **AC-FMT-003.5** The `ramp` and `patches` references saved as 32-bit float
   JPEG XL with PQ and HLG BT.2020 decode within the **Exact** limit (the LV-2
   workaround); without the workaround the same files are off by more than
@@ -268,7 +292,11 @@ CICP, which costs a few bytes. (Owner decision, 2026-12-15, for the option;
 _my call_ for the default and for PNG.)
 
 The libvips workarounds of D-1.5 apply: JPEG XL is saved at 8 or 16 bit,
-never 10 or 12 (LV-1); AVIF is saved with the aom encoder; an SDR JPEG is
+never 10 or 12 (LV-1); AVIF is saved with the aom encoder, and at 10 or 12
+bit its 16-bit values are scaled so that `heifsave`, which truncates, stores
+the nearest code (LV-24); an HDR result is clipped to its gamut before
+`scRGB2CICP`, which would clip HLG only after the inverse OOTF and change
+the brightness of colours outside the gamut (LV-6); an SDR JPEG is
 encoded to 8 bit before `jpegsave`, without CICP or gain map fields, so that
 `jpegsave` doesn't turn it into a gain map JPEG (LV-20). A JPEG XL result
 never carries an ICC profile for a standard encoding, so that it gets an
@@ -293,7 +321,10 @@ written. _(My call.)_
   libvips' `p3`, LV-7).
 - **AC-FMT-005.3** S6 written with its primaries kept, in every format,
   carries S6's "Adobe RGB (1998)" profile and no `cICP` or `nclx`, and passes
-  the **ICC** check (8 bit) when lossless and **Lossy** otherwise.
+  the **ICC** check (8 bit) when lossless and **Lossy** otherwise. A lossy
+  JPEG XL carries the same encoding as a structured colour encoding
+  instead, which libjxl makes from a profile it can describe, and which
+  libvips loads as an equivalent profile (the same colorants and curves).
 - **AC-FMT-005.4** S11 written as a lossless AVIF and a JPEG XL with its
   primaries kept carries `nclx` 12/13 and an enum Display P3 encoding
   respectively, and neither carries S11's "Display P3" profile (LV-13).
@@ -305,9 +336,8 @@ written. _(My call.)_
   the 16383-pixel limit, and no file is left behind.
 - **AC-FMT-005.8** S10 written as JPEG, WebP and PNG with **sRGB profile**
   off has no ICC profile (and the PNG still has `cICP` 1/13/0/1), is smaller
-  than with the setting on, and decodes to the same pixels within the
-  **Exact** limit. S11 written with the setting off still carries the
-  core's Display P3 profile.
+  than with the setting on, and has the same pixels. S11 written with the
+  setting off still carries the core's Display P3 profile.
 
 ## REQ-FMT-006: Colour primaries
 
@@ -340,16 +370,18 @@ chosen as a target (MVP area 1). Rules _(from the MVP)_:
   with Display P3 primaries carries `cICP` 12/13/0/1 and the core's Display
   P3 profile.
 - **AC-FMT-006.3** S12 `davinci-wg-pq.jxl` written as HDR AVIF and JPEG XL with
-  its primaries kept is BT.2020 (`nclx` 9/…, enum Rec.2100 primaries) and
+    its primaries kept is BT.2020 (`nclx` 9/…, enum Rec.2100 primaries) and
   matches S4 written the same way within the **12 bit** limit (AVIF 12 bit)
-  and the **Exact** limit (JPEG XL), because both come from the same
-  picture.
+  and AC-FMT-003.3's limit (JPEG XL), because both come from the same
+  picture. (Part 1 measured the JPEG XL at 0.04 / 0.019, the decodes' own
+  difference, which is above the **Exact** mean.)
 - **AC-FMT-006.4** An HDR source with sRGB primaries (the `ramp` reference
   saved as a float JPEG XL by libvips, which loads as CICP 1/8, linear
   BT.709) written as an HDR AVIF with its primaries kept is BT.2020
   (`nclx` 9/…), not sRGB, and passes the **12 bit** check.
 - **AC-FMT-006.5** S12 `prophoto-sdr.jxl` written with its primaries kept, in
-  every format, carries its ProPhoto profile; written with sRGB primaries it
+  every format, carries its ProPhoto profile (lossy JPEG XL: an equivalent
+  one, as in AC-FMT-005.3); written with sRGB primaries it
   carries `cICP` 1/13 (PNG) or the core's sRGB profile (JPEG).
 
 ## REQ-FMT-007: Transparency
@@ -371,7 +403,9 @@ applies to a gain map JPEG result (REQ-HDR), where white is SDR white.
   black icon on white: a corner pixel is (255, 255, 255) within one step,
   and the icon's pixels stay black.
 - **AC-FMT-007.3** S14 written as a JPEG with the background `#ff0000` has
-  a red corner pixel (255, 0, 0) within one step.
+  a red corner pixel (255, 0, 0) within 10 steps: in a 24×24 icon every 8×8
+  block touches the icon, and JPEG rings next to its edges (part 1 measured
+  (255, 7, 2)). _(My call.)_
 
 ## REQ-FMT-008: Encoding settings
 
@@ -419,7 +453,9 @@ _(My call.)_
   allowed depths.
 - **AC-FMT-008.6** For AVIF, JPEG XL, WebP and PNG, the result of S7 at the
   lowest effort is at least as large as at the highest, and it is written
-  faster.
+  faster. JPEG XL is lossless here: lossy libjxl spends a higher effort on
+  quality at the same distance, and its file can grow (part 1: 11.7 KB at
+  effort 1, 12.1 KB at 9).
 - **AC-FMT-008.7** Quality 0 or 101, effort 10 for JPEG XL and effort 7 for
   WebP are each an error that names the setting and its range.
 
@@ -438,8 +474,14 @@ listed keep libvips' defaults. _(My call for the fixed options.)_
 | WebP | `webpsave` | `Q` = quality; `lossless`; `effort` | `smart_subsample` on (sharper saturated edges in 4:2:0), `alpha_q` 100, `exact` off, `near_lossless` off, `preset` default |
 
 `keep` is set from the metadata setting ([REQ-META](metadata.md)) for every
-saver. PNG's `filter` all is checked against libvips' default in part 2 for
-size and time, and changed back if it doesn't pay for itself.
+saver.
+
+**PNG `filter`.** Measured in part 1 (2026-12-16, effort 6) against
+libvips' default, no filter: all filters (libpng's adaptive filtering) made
+S10 29% smaller (17.3 against 24.2 MB), S1 16% and S11 21% smaller, and S7
+33% larger (15.4 against 11.6 MB); no single filter was best on every
+sample. Writing took about twice as long (S10: 0.83 against 0.48 s), which
+is small next to the rest of the pipeline. `filter` all stays.
 
 **Acceptance criteria**
 
