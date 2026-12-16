@@ -1,6 +1,6 @@
 # Core, part 3: Metadata
 
-> Status: **In progress** (tasks 1 of 6); approved (owner, 2026-12-16)
+> Status: **In progress** (tasks 2 of 6); approved (owner, 2026-12-16)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2b](2026-12-16-core-2b-gain-maps.md).
 > Starts when part 2b is merged (REQ-META-008 needs gain map JPEGs).
 
@@ -205,3 +205,19 @@ both; MVP status for area 4 and step 2 marked done; the report.
   the same XMP and GPS code; inserting XMP into gain map JPEGs moved from
   the readers to Task 5; the check's rows are a task of their own. The
   file keeps its name so that the links to it stay. _(My calls.)_
+- Wave 1 ran in two worktrees; Task 2's was made from `master`, Task 1's
+  fast-forwarded itself to the branch. The orchestrator brought back only
+  the task's own files.
+- Interfaces: `Xmp::get_property` added (the tests and Tasks 3 to 5 read
+  properties); `Exif::value` added for `ColorSpace` and the pixel
+  dimensions (AC-META-007.2, 007.3). _(My calls.)_
+- Task 1: `quick-xml` round-trips unknown content (S3, S5, S7, S8, S10 and
+  a handwritten packet with both property forms, `rdf:Seq` and a
+  `parseType="Resource"` struct). `serialise` drops the source's padding,
+  comments and unused `xmlns:` declarations. Adobe's HDR schema is
+  `http://ns.adobe.com/hdr-metadata/1.0/` (prefix `hdr_metadata`, in S3).
+  No sample has `exif:GPS…` or `tiff:Orientation` in its XMP; the tests add
+  them. S10's XMP is only `xmpNote:HasExtendedXMP`, so cleaned it is empty.
+- Task 2: S6's `iptc-data` starts with `Photoshop 3.0\0` and holds
+  resources 1005 and 1036, no IPTC-NAA; S10 has an EXIF thumbnail (IFD1);
+  every sample's EXIF is little-endian.
