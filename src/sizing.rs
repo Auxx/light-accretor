@@ -166,6 +166,42 @@ pub fn apply(working: &Working, plan: &Plan) -> Result<Working> {
     Ok(Working { rgb, alpha })
 }
 
+/// Resizes and crops a gain map JPEG's base image and gain map together as
+/// planned, with libvips' `thumbnail_image` (`linear` on, never enlarging),
+/// which also applies the EXIF orientation (REQ-HDR-006, REQ-SIZE-006). A
+/// fill's anchor maps to its `low`, `centre` or `high` on the cropped side.
+/// The result has exactly the plan's size.
+pub fn thumbnail_gain_map(image: &VipsImage, plan: &Plan, anchor: Anchor) -> Result<VipsImage> {
+    use rs_vips::enums::{Interesting, Size};
+    let opts = |height: u32, size: Size| {
+        VOption::new()
+            .set("height", height as i32)
+            .set("size", size as i32)
+            .set("linear", true)
+    };
+    match plan.crop {
+        None => {
+            // The planned size exactly: libvips would round it itself.
+            let (w, h) = plan.scaled;
+            Ok(image.thumbnail_image_with_opts(w as i32, opts(h, Size::Force))?)
+        }
+        Some((_, _, cw, ch)) => {
+            // The side that is cropped decides the anchor's position.
+            let (ax, ay) = anchor.position();
+            let a = if plan.scaled.0 > cw { ax } else { ay };
+            let crop = match a {
+                0 => Interesting::Low,
+                1 => Interesting::Centre,
+                _ => Interesting::High,
+            };
+            Ok(image.thumbnail_image_with_opts(
+                cw as i32,
+                opts(ch, Size::Down).set("crop", crop as i32),
+            )?)
+        }
+    }
+}
+
 /// `resize` with mitchell; with alpha, premultiplied in linear light.
 pub fn resize(
     rgb: &VipsImage,

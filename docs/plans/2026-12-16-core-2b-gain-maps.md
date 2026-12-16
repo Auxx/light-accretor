@@ -1,6 +1,6 @@
 # Core, part 2b: Gain Map JPEGs
 
-> Status: **In progress** (tasks 3 of 5)
+> Status: **In progress** (tasks 4 of 5)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2a](2026-12-16-core-2a-hdr-results-tone-mapping.md),
 > before [part 3](2026-12-15-core-3-metadata.md). Starts when part 2a is
 > merged.
@@ -187,3 +187,12 @@ report.
   `Source::open` now takes the loader from its class; a test failed first.
 - `tests/cli.rs`'s "waits for part 2" sample (AC-CLI-003.1) was updated with
   Task 3, since S8 now converts (moved from Task 5).
+- Task 4, measured (ΔE ITP mean, pixels of at least 1 nit; all pixels in
+  brackets): **Gain map kept** S5 2.54 (2.70), S8 0.50 (0.54), limit 4.0;
+  AC-SIZE-006.2 S5 3.79 (4.20), S8 3.65 (4.08); AC-SIZE-006.3 S5 left 3.53,
+  centre 3.41, right 3.10; limit 6.5, which the first measurement confirms.
+- AC-HDR-006.2 changed (owner decision, 2026-12-16): S8's gain map is
+  505×505 for 2272×2274, about 1/4.5, not a quarter; the result's gain map
+  is the size of the source's, and the test asserts that. Changed after red.
+- `thumbnail_image` applies the orientation itself, but S5 and S8 have
+  orientation 1, so no test shows it.

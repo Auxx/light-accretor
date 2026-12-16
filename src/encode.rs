@@ -146,12 +146,14 @@ pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
                 tone_map = Some(output.knee);
                 sdr_target(output, &tone_mapped_kept(source))
             }
-            // A gain map JPEG source keeps its own base image and gain map
-            // (REQ-HDR-006; part 2b, task 4).
+            // A gain map JPEG source keeps its own base image and gain map,
+            // with the base image's own primaries: the primaries setting
+            // doesn't apply, and nothing is tone-mapped (REQ-HDR-006).
             HdrHandling::GainMap if source.gain_map => {
-                return Err(Error::NotImplemented(
-                    "converting a gain map JPEG to a gain map JPEG (REQ-HDR-006)".into(),
-                ));
+                gain_map = true;
+                let mut own = output.clone();
+                own.primaries = PrimariesSetting::Keep;
+                sdr_target(&own, &source.kept)
             }
             // The base image is the tone-mapped source in Display P3,
             // whatever the primaries setting (REQ-HDR-004).
@@ -356,6 +358,21 @@ pub fn saver_options(r: &Resolved) -> SaverOptions {
     SaverOptions { saver, options }
 }
 
+/// The format's size limit (REQ-FMT-001).
+pub fn check_size(format: Format, w: i32, h: i32) -> Result<()> {
+    if let Some(limit) = format.size_limit()
+        && (w > limit || h > limit)
+    {
+        return Err(Error::TooLarge {
+            format: format.name(),
+            width: w,
+            height: h,
+            limit,
+        });
+    }
+    Ok(())
+}
+
 /// Encodes the working image for the result: flattens transparency for
 /// JPEG, converts the colour, adds alpha back, and sets the result's own
 /// colour metadata. The image is ready for the saver.
@@ -364,17 +381,7 @@ pub fn saver_options(r: &Resolved) -> SaverOptions {
 /// before resizing; it is only used when the result is tone-mapped
 /// (`r.tone_map`), and then a missing peak counts as SDR white.
 pub fn encode(working: &Working, r: &Resolved, peak: Option<f64>) -> Result<VipsImage> {
-    let (w, h) = (working.width(), working.height());
-    if let Some(limit) = r.format.size_limit()
-        && (w > limit || h > limit)
-    {
-        return Err(Error::TooLarge {
-            format: r.format.name(),
-            width: w,
-            height: h,
-            limit,
-        });
-    }
+    check_size(r.format, working.width(), working.height())?;
     let mut rgb = working.rgb.copy()?;
     let mut alpha = match &working.alpha {
         Some(a) => Some(a.clamp_with_opts(VOption::new().set("min", 0.0).set("max", 1.0))?),

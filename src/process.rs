@@ -82,8 +82,16 @@ pub fn encode_result_cached(
     output: &Output,
     cache: &SourceCache,
 ) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
-    let from_rendition =
-        source.encoding.gain_map && encode::resolve(output, &source.encoding)?.target.is_hdr();
+    let mut from_rendition = false;
+    if source.encoding.gain_map {
+        let resolved = encode::resolve(output, &source.encoding)?;
+        // A gain map JPEG to a gain map JPEG keeps its own base image and
+        // gain map, resized together (REQ-HDR-006), without decoding.
+        if resolved.gain_map {
+            return encode_gain_map(source, output, resolved).map_err(|e| damaged_or(source, e));
+        }
+        from_rendition = resolved.target.is_hdr();
+    }
     let working = if from_rendition {
         if cache.rendition.get().is_none() {
             let r = gainmap::rendition(source).map_err(|e| damaged_or(source, e))?;
@@ -101,6 +109,26 @@ pub fn encode_result_cached(
         Ok(*cache.get_or_init(|| p))
     })
     .map_err(|e| damaged_or(source, e))
+}
+
+/// A gain map JPEG source's gain map JPEG result: the loaded image is
+/// resized and cropped with its gain map by `thumbnail_image`, then saved
+/// again at the output's quality with the source's own profile and gain map
+/// metadata (REQ-HDR-006, REQ-SIZE-006).
+fn encode_gain_map(
+    source: &Source,
+    output: &Output,
+    resolved: Resolved,
+) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
+    crate::init()?;
+    let (w, h) = source.upright_size();
+    let plan = sizing::plan(w as u32, h as u32, output.fit, output.anchor);
+    let (pw, ph) = plan.size();
+    encode::check_size(resolved.format, pw as i32, ph as i32)?;
+    let image = sizing::thumbnail_gain_map(&source.image, &plan, output.anchor)?;
+    let options = encode::saver_options(&resolved);
+    let bytes = encode::save(&image, &options)?;
+    Ok((bytes, resolved, plan.size()))
 }
 
 /// [`encode_result`] for any working image and encoding (the check's

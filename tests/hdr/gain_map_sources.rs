@@ -388,3 +388,88 @@ fn a_gain_map_jpeg_opens_again_after_its_pixels_were_decoded() {
     let again = source::Source::open(&sample("lr/sample.jpg")).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(again.loader, "uhdrload");
 }
+
+// ------------------------------------------------- gain map JPEG → gain map JPEG
+
+/// A gain map JPEG output at the source's own size.
+fn gain_map_output(name: &str) -> Output {
+    let mut o = Output::new(name, Format::Jpeg);
+    o.hdr = Some(HdrHandling::GainMap);
+    o
+}
+
+fn hdr_floats(image: &VipsImage) -> Vec<f32> {
+    vips::floats(&image.UHDR2scRGB().unwrap()).unwrap()
+}
+
+#[test]
+fn ac_hdr_006_1_s5_and_s8_as_gain_map_jpegs_at_their_own_size_keep_their_gain_map() {
+    let dir = temp();
+    for file in SOURCES {
+        let s = open(file);
+        let o = gain_map_output("same");
+        let p = write(&s, &s.decode().unwrap(), &o, dir.path());
+        assert!(p.resolved.gain_map, "{file}");
+        assert_eq!(p.resolved.tone_map, None, "{file}: nothing is tone-mapped");
+        let result = VipsImage::new_from_file(p.path.to_str().unwrap()).unwrap();
+        assert!(result.get_gainmap().is_some(), "{file}: no gain map");
+        let (w, h) = (s.image.get_width(), s.image.get_height());
+        assert_eq!((result.get_width(), result.get_height()), (w, h), "{file}");
+        let st = stats(&hdr_floats(&result), &hdr_floats(&s.image), w as usize);
+        println!("AC-HDR-006.1 {file}: {st}");
+        // The Gain map kept class (hdr.md): mean 4.0.
+        assert!(st.mean <= 4.0, "{file}: mean over 4.0: {st}");
+    }
+}
+
+#[test]
+fn ac_hdr_006_2_the_gain_map_keeps_its_bands_size_and_boost() {
+    let dir = temp();
+    // (file, bands, whether the gain map is at the image's full size)
+    for (file, bands, full) in [("lr/sample.jpg", 3, true), ("android.jpg", 1, false)] {
+        let s = open(file);
+        let p = write(
+            &s,
+            &s.decode().unwrap(),
+            &gain_map_output("same"),
+            dir.path(),
+        );
+        let result = VipsImage::new_from_file(p.path.to_str().unwrap()).unwrap();
+        let gm = result
+            .get_gainmap()
+            .unwrap_or_else(|| panic!("{file}: no gain map"));
+        let own_gm = s.image.get_gainmap().unwrap();
+        // The gain map keeps the source's own size, which is about the
+        // image's size over its scale factor (S8: 505×505 for 2272×2274).
+        assert_eq!(
+            (gm.get_width(), gm.get_height()),
+            (own_gm.get_width(), own_gm.get_height()),
+            "{file}: the gain map's size"
+        );
+        assert_eq!(gm.get_bands(), bands, "{file}: bands");
+        if full {
+            assert_eq!(
+                (gm.get_width(), gm.get_height()),
+                (result.get_width(), result.get_height()),
+                "{file}: the gain map isn't at full size"
+            );
+        }
+        let own = GainMapMeta::read(&s.image).unwrap();
+        let kept = GainMapMeta::read(&result).unwrap();
+        for c in 0..3 {
+            assert!(
+                (kept.max_content_boost[c] - own.max_content_boost[c]).abs()
+                    <= 1e-3 * own.max_content_boost[c],
+                "{file}: max-content-boost {:?}, expected {:?}",
+                kept.max_content_boost,
+                own.max_content_boost
+            );
+        }
+        assert!(
+            (kept.hdr_capacity_max - own.hdr_capacity_max).abs() <= 1e-3 * own.hdr_capacity_max,
+            "{file}: hdr-capacity-max {}, expected {}",
+            kept.hdr_capacity_max,
+            own.hdr_capacity_max
+        );
+    }
+}
