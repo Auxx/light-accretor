@@ -1,7 +1,7 @@
 # libvips 8.19.0 Issues
 
 > Status: **Collecting.** Problems found during the
-> [libvips feasibility check](../superpowers/plans/2026-12-15-libvips-feasibility.md),
+> [libvips feasibility check](../plans/2026-12-15-libvips-feasibility.md),
 > kept here so that they can be analysed in more detail and turned into bug
 > reports once the plan is finished. Evidence is in the
 > [feasibility report](libvips-feasibility-report.md).

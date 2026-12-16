@@ -2,10 +2,10 @@
 
 > Steps use checkbox (`- [ ]`) syntax for tracking. MVP step 2, last of
 > three pull requests ([formats, sizing and the CLI](2026-12-15-core-1-formats-sizing-cli.md),
-> [HDR](2026-12-15-core-2-hdr.md), this one). Starts when part 2 is merged,
+> [HDR](2026-12-16-core-2a-hdr-results-tone-mapping.md) (now parts 2a and [2b](2026-12-16-core-2b-gain-maps.md)), this one). Starts when part 2b is merged,
 > since REQ-META-008 needs gain map JPEGs.
 
-**Goal:** Results carry the metadata of [REQ-META](../../requirements/metadata.md):
+**Goal:** Results carry the metadata of [REQ-META](../requirements/metadata.md):
 the three presets, upright orientation everywhere, DPI read and written in
 every format, no stale thumbnails or descriptions, and XMP kept in gain map
 JPEGs. With this pull request, MVP step 2 is done: exit criteria 2 and 3

@@ -1,7 +1,7 @@
 # libvips Feasibility Report
 
 > Status: **Done** (2026-12-15). All five checkpoints are settled. Plan:
-> [`2026-12-15-libvips-feasibility.md`](../superpowers/plans/2026-12-15-libvips-feasibility.md).
+> [`2026-12-15-libvips-feasibility.md`](../plans/2026-12-15-libvips-feasibility.md).
 
 This report answers the questions in the plan. **Answers** below gives each
 answer in short, with what the core has to do itself; the sections after it,
