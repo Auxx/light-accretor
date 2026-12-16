@@ -32,7 +32,7 @@ to their pull requests instead.
 | --- | --- | --- | --- |
 | Requirements for the core (no plan file) | REQ-FMT, REQ-HDR, REQ-SIZE, REQ-META, REQ-CLI | PR checks | Done (#5) |
 | [Core, part 1](2026-12-15-core-1-formats-sizing-cli.md) | Reading and writing every format, sizing, the test CLI | Requirements for the core | Done (#6) |
-| [Core, part 2a](2026-12-16-core-2a-hdr-results-tone-mapping.md) | PQ and HLG results with light levels, tone mapping | Core, part 1 | In progress (tasks 5 of 6) |
+| [Core, part 2a](2026-12-16-core-2a-hdr-results-tone-mapping.md) | PQ and HLG results with light levels, tone mapping | Core, part 1 | In progress (tasks 6 of 6) |
 | [Core, part 2b](2026-12-16-core-2b-gain-maps.md) | Making gain map JPEGs, gain map JPEG sources | Core, part 2a | Approved |
 | [Core, part 3](2026-12-15-core-3-metadata.md) | Metadata presets, DPI, XMP in gain map JPEGs | Core, part 2b | Approved (older format) |
 
