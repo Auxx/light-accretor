@@ -1,6 +1,6 @@
 # Core, part 3: Metadata
 
-> Status: **In progress** (tasks 0 of 6); approved (owner, 2026-12-16)
+> Status: **In progress** (tasks 1 of 6); approved (owner, 2026-12-16)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2b](2026-12-16-core-2b-gain-maps.md).
 > Starts when part 2b is merged (REQ-META-008 needs gain map JPEGs).
 
@@ -49,6 +49,8 @@ impl Xmp {
     pub fn remove_schema(&mut self, namespace: &str);
     /// Removes the properties whose name starts with `prefix` in a schema.
     pub fn remove_properties(&mut self, namespace: &str, prefix: &str);
+    /// A simple property's value, if the packet has it.
+    pub fn get_property(&self, namespace: &str, name: &str) -> Option<String>;
     pub fn set_property(&mut self, namespace: &str, name: &str, value: &str);
     /// Adds every property of `other` (other's win on a clash).
     pub fn merge(&mut self, other: &Xmp);
