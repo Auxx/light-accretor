@@ -1,6 +1,6 @@
 # Core, part 2a: HDR Results and Tone Mapping
 
-> Status: **In progress** (tasks 3 of 6)
+> Status: **In progress** (tasks 4 of 6)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 1](2026-12-15-core-1-formats-sizing-cli.md),
 > before [part 2b](2026-12-16-core-2b-gain-maps.md) and
 > [part 3](2026-12-15-core-3-metadata.md). Starts when part 1 is merged.
@@ -157,4 +157,15 @@ Full checks on Windows and Fedora; MVP status for area 2; the report.
 
 ## Notes
 
-None yet.
+- Task 1: the orchestrator fixed three fields of the colour encoding after
+  green (the rendering intent only without an ICC profile, no transfer
+  function for XYB, spot colour is type 2) and added tests on S12's two
+  files.
+- Task 3 was done by the orchestrator: a few lines.
+- AC-HDR-001.1's WebP case moved from Task 4 to Task 5: an SDR WebP of an
+  HDR source needs tone mapping. _(My call.)_
+- AC-HDR-002.4 now says "a lossless AVIF": a lossy AV1 decode overshoots
+  S3's brightest pixel by 8.5% (756 nits in the file, 820 decoded). Owner
+  decision, 2026-12-16; the test changed after red for it.
+- HDR results are computed twice: once to measure their light levels, once
+  by the saver.

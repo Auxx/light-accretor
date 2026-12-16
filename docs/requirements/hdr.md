@@ -99,10 +99,13 @@ resizing changes MaxCLL too.)_
   has every value above 1000 nits at 1000 nits and every value below
   unchanged (**Exact**, lossless 16-bit PNG); written as PQ, nothing is
   clipped.
-- **AC-HDR-002.4** S3 written as an HDR PNG and AVIF with PQ has a content
-  light level whose MaxCLL is within 2% of the largest max(R,G,B) of the
-  decoded result in nits (S3's file says 704 nits); with HLG, MaxCLL is at
-  most 1000 nits. S3 written as SDR has no content light level.
+- **AC-HDR-002.4** S3 written as an HDR PNG and a lossless AVIF with PQ has
+  a content light level whose MaxCLL is within 2% of the largest max(R,G,B)
+  of the decoded result in nits (S3's file says 704 nits); with HLG, MaxCLL
+  is at most 1000 nits. S3 written as SDR has no content light level. (Lossless,
+  because MaxCLL describes the signal the core encodes; a lossy AV1 decode
+  overshoots the brightest pixel, by 8.5% for S3. Owner decision,
+  2026-12-16.)
 - **AC-HDR-002.5** S3 written as a PQ JPEG XL has an intensity target equal
   to its MaxCLL; written as HLG, 1000 nits (read with the core's own JPEG XL
   header reader, REQ-HDR-003).

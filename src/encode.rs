@@ -16,6 +16,7 @@ use rs_vips::voption::{Setter, VOption};
 
 use crate::colour::icc::{self, Standard};
 use crate::colour::{self};
+use crate::hdr::light;
 use crate::settings::{BitDepth, Format, HdrHandling, Output, PrimariesSetting};
 use crate::source::{Encoding, Kept, Working};
 use crate::vips;
@@ -403,12 +404,15 @@ pub fn encode(working: &Working, r: &Resolved) -> Result<VipsImage> {
         Target::Hdr {
             transfer,
             primaries,
-        } => set_cicp(
-            &mut out,
-            primaries_code(*primaries),
-            transfer.cicp(),
-            matrix,
-        )?,
+        } => {
+            set_cicp(
+                &mut out,
+                primaries_code(*primaries),
+                transfer.cicp(),
+                matrix,
+            )?;
+            set_light_levels(&mut out, r, *transfer, *primaries)?;
+        }
         Target::Sdr { primaries } => {
             let with_profile = *primaries != Standard::Srgb || r.srgb_profile;
             match r.format {
@@ -436,6 +440,59 @@ pub fn encode(working: &Working, r: &Resolved) -> Result<VipsImage> {
         }
     }
     Ok(out)
+}
+
+/// Sets the result's own light levels (REQ-HDR-002, D-2.8): `clli-*` for HDR
+/// PNG and AVIF, `stonits` for HDR JPEG XL. They come from the pixels the
+/// file will hold: the encoded signal, after the gamut and HLG clips and the
+/// quantisation to the file's depth, decoded back in the result's primaries.
+/// The source's `clli-*` was removed with the rest of its colour metadata.
+fn set_light_levels(
+    out: &mut VipsImage,
+    r: &Resolved,
+    transfer: HdrTransfer,
+    primaries: Standard,
+) -> Result<()> {
+    if !matches!(r.format, Format::Png | Format::Avif | Format::JpegXl) {
+        return Ok(());
+    }
+    let mut signal = out.extract_band_with_opts(0, VOption::new().set("n", 3))?;
+    if r.format == Format::Avif && (r.depth == 10 || r.depth == 12) {
+        // Back from the shifted codes to the 16-bit signal they mean.
+        let shift = 16 - r.depth as u32;
+        let max = ((1u32 << r.depth) - 1) as f64;
+        signal = signal
+            .linear(&[1.0 / (1u32 << shift) as f64], &[0.0])?
+            .round(rs_vips::enums::OperationRound::Floor)?
+            .linear(&[65535.0 / max], &[0.5])?
+            .round(rs_vips::enums::OperationRound::Floor)?
+            .cast(BandFormat::Ushort)?;
+    }
+    let mut signal = vips::with_interpretation(&signal, rs_vips::enums::Interpretation::Rgb16)?;
+    vips::remove_colour_metadata(&mut signal);
+    signal.set_int("cicp-colour-primaries", primaries_code(primaries))?;
+    signal.set_int("cicp-transfer-characteristics", transfer.cicp())?;
+    signal.set_int("cicp-matrix-coefficients", 0)?;
+    signal.set_int("cicp-full-range-flag", 1)?;
+    let linear = signal.CICP2scRGB()?;
+    let to = colour::convert(&colour::BT709, &primaries.primaries());
+    let flat: Vec<f64> = to.iter().flatten().copied().collect();
+    let in_primaries = linear.recomb(&VipsImage::new_matrix_from_array(3, 3, &flat)?)?;
+    let levels = light::measure(&vips::floats(&in_primaries)?);
+    match r.format {
+        Format::JpegXl => out.set_double("stonits", light::intensity_target(transfer, &levels))?,
+        _ => {
+            out.set_int(
+                "clli-max-content-light-level",
+                levels.max_cll.round() as i32,
+            )?;
+            out.set_int(
+                "clli-max-frame-average-light-level",
+                levels.max_fall.round() as i32,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Clips colours outside the target's gamut (negative components in its
