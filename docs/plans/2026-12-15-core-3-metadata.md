@@ -1,7 +1,6 @@
 # Core, part 3: Metadata
 
-> Status: **Draft** (rewritten in the current format, 2026-12-16; the
-> 2026-12-15 version was approved in the older format)
+> Status: **In progress** (tasks 0 of 6); approved (owner, 2026-12-16)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2b](2026-12-16-core-2b-gain-maps.md).
 > Starts when part 2b is merged (REQ-META-008 needs gain map JPEGs).
 
