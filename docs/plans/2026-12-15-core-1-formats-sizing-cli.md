@@ -1,21 +1,21 @@
 # Core, part 1: Formats, Sizing and the CLI
 
 > Steps use checkbox (`- [ ]`) syntax for tracking. MVP step 2, first of
-> three pull requests (this one, [HDR](2026-12-15-core-2-hdr.md),
+> three pull requests (this one, [HDR](2026-12-16-core-2a-hdr-results-tone-mapping.md) (now parts 2a and [2b](2026-12-16-core-2b-gain-maps.md)),
 > [metadata](2026-12-15-core-3-metadata.md)).
 
 **Goal:** The core reads every supported format, recognises and decodes its
 colour, resizes it, and writes every format with the right tags and encoding
-settings, as [REQ-FMT](../../requirements/formats.md) and
-[REQ-SIZE](../../requirements/sizing.md) say. The CLI of
-[REQ-CLI](../../requirements/cli.md) drives it, and the conversion tests run
+settings, as [REQ-FMT](../requirements/formats.md) and
+[REQ-SIZE](../requirements/sizing.md) say. The CLI of
+[REQ-CLI](../requirements/cli.md) drives it, and the conversion tests run
 in the PR checks on both runners (AC-REL-001.4).
 
 **Approach:** Start from the spike's code (`spikes/libvips-check/src`), not
 a rewrite: `colour.rs`, `icc.rs`, `refs.rs` and the decode, compare and
 encode parts of `roundtrip.rs` move into the core and gain tests and error
 handling. The pipeline follows "Consequences for the architecture" in
-[decisions.md](../../architecture/decisions.md): load, identify, decode to
+[decisions.md](../architecture/decisions.md): load, identify, decode to
 scRGB, `autorot`, resize and crop, per output set the colour encoding,
 encode.
 

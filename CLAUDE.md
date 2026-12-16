@@ -19,6 +19,26 @@
 - Architecture: `docs/architecture/overview.md` - entry point to the
   architecture documents (IDs A-x.y, each document owns one range).
 
+## How we work
+
+Spec first, then a plan, then tests first:
+
+- No code without an approved spec and plan, unless the owner asks for it
+  (a prototype goes in `spikes/`). Documentation needs neither.
+- Every change starts with tests that fail for the right reason, then the
+  code that makes them pass.
+- When the spec is wrong or unclear, stop and ask the owner; don't work
+  around it.
+
+Read the guideline for the stage you are in:
+
+- Writing requirements from an idea, prototypes: `docs/process/specs.md`.
+- Writing a plan or a roadmap: `docs/process/plans.md`. Plans live in
+  `docs/plans/`; the MVP's plans and their status are in
+  `docs/plans/2026-12-16-mvp-roadmap.md`.
+- Carrying out a plan, as the orchestrator of `implementer` subagents:
+  `docs/process/implementation.md`.
+
 ## Commit messages and pull request titles
 
 Pull requests are squash-merged, so their titles become the commits on

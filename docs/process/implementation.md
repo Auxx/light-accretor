@@ -1,0 +1,198 @@
+# Implementation
+
+> Status: **Approved** (owner, 2026-12-16)
+
+How an approved [plan](plans.md) becomes a pull request. The main session
+(the **orchestrator**, the most capable model) hands the plan's tasks to
+subagents (**implementers**, usually smaller models), reviews what they
+return, puts it together and reports to the owner.
+
+## Rules
+
+1. **Spec first.** Every change implements an approved spec through an
+   approved plan ([specs.md](specs.md)). The exceptions are the owner's
+   explicit requests: a prototype, or a change the owner asks for directly.
+2. **Tests first**, always, by the steps in [TDD](#tdd).
+3. **The spec wins.** When the spec is wrong or unclear, the work on that
+   point stops and goes to the owner ([specs.md](specs.md#changing-the-spec)).
+   Neither the orchestrator nor an implementer works around it.
+4. **The plan is the scope.** Anything beyond it (a new task, a new
+   dependency, a criterion moved to another plan) needs the owner's
+   agreement and is recorded in the plan's notes.
+
+## TDD
+
+Every task goes **red, then green**:
+
+1. **Red.** The implementer writes the tests for the task's criteria, and
+   just enough code for them to compile: new functions and types as stubs
+   whose bodies are `todo!()`. Each test is named after its criterion
+   (`ac_hdr_003_1_...`, see [requirements](../requirements/README.md)), in
+   the test file the plan names.
+2. **Check red.** The new tests fail **for the right reason**: on an
+   assertion or on a stub's `todo!()`, not on a compile error, a missing
+   sample or a panic somewhere unrelated. The orchestrator runs them itself
+   and reads the failures; it doesn't rely on the implementer's report. It
+   also reads the tests against the criteria: is every criterion proved,
+   and would the test fail if the behaviour were wrong?
+3. **Green.** The implementer writes the code until the new tests pass and
+   the old ones still do.
+4. **Refactor**, keeping everything green.
+
+Further rules:
+
+- **Tests don't change after red** without a reason. If an implementer
+  changes a test after it failed, its report says what and why, and the
+  orchestrator decides whether the change is right.
+- **Already green.** A test for behaviour that already exists (built by an
+  earlier plan) can pass at once. The report lists it as **already green**,
+  and the orchestrator checks that it would fail if the behaviour broke, for
+  example by changing an expected value for a moment.
+- **Separate test tasks.** When the plan gives the tests to their own task
+  (subtle maths), that task writes the tests and a reference implementation
+  from the requirement's text, not from the code it will check; the code
+  task then starts at step 3.
+- **Not testable.** Work that no test can prove (a browser check on an HDR
+  display, a measurement, CI, packaging) is checked as the plan's
+  **Checked another way** says. A refactoring needs no new tests: the
+  existing ones pass before and after.
+- **Bugs** start with a test that fails because of the bug.
+
+## The loop
+
+### 1. Start
+
+- Read the plan, the requirements it covers and the code it touches.
+- Make the branch from `master`, named after the plan's slug. Its first
+  commit sets the plan's status, and its roadmap row, to **In progress**
+  (tasks 0 of _m_) ([plans.md](plans.md#status)).
+- Run the full checks once, so that failures that were already there aren't
+  blamed on the plan.
+- Make the shared changes the plan gives to no task (module lists,
+  `Cargo.toml`), and commit them.
+
+### 2. For each wave
+
+1. **Brief** each task ([The brief](#the-brief)) and hand it to an
+   `implementer` subagent with the plan's model. Tasks in a wave run at the
+   same time, each in its own worktree ([Parallel tasks](#parallel-tasks));
+   a wave of one task runs on the branch itself.
+2. **Red checkpoint.** Each implementer stops after step 1 of [TDD](#tdd)
+   and reports. The orchestrator checks red and reads the tests. Then it
+   tells the same implementer (with `SendMessage`, which keeps its context)
+   to go on, or what to fix in the tests first.
+3. **Review** the finished task ([Review](#review)).
+4. **Accept, return or take over:**
+    - **Accept:** commit the task on the branch, with a message by the
+      rules in `CLAUDE.md`, tick its boxes in the plan, and count it in
+      the plan's and the roadmap's **In progress** (tasks _n_ of _m_).
+    - **Return** it to the same implementer with specific findings (file,
+      line, what is wrong, which criterion). At most two rounds.
+    - **Take over:** after two rounds, or when the fix is quicker to make
+      than to explain, the orchestrator finishes the task itself, or hands
+      it again to a stronger model. The report says so.
+
+### 3. Wrap-up
+
+- `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+  and `cargo test --workspace` on Windows; on Fedora (WSL) too when the
+  plan says so.
+- The plan's **Checked another way**: measurements recorded in its notes;
+  the owner's checks listed in the report.
+- The MVP's implementation status, the plan's checkboxes, its notes, and
+  its status and roadmap row set to **Done** with the pull request's number,
+  in the same pull request. If the work changed what later plans need
+  (a criterion moved, a new dependency between plans), the roadmap says so
+  too.
+- The [report](#report). The pull request only when the owner asks.
+
+## The brief
+
+An implementer starts with no context, so the brief carries everything the
+task needs. The plan's task is its contract; the brief adds what the
+orchestrator knows:
+
+- **Task:** the plan's task, word for word, with the plan's path.
+- **Criteria:** the full text of each criterion it covers, and the
+  requirement's paragraphs they depend on (copied, not only linked).
+- **Read first:** the files and functions to start from (the spike's code,
+  the module it extends, an existing test to copy the style of), with line
+  numbers where it helps.
+- **Interfaces:** the signatures from the plan, and the existing types to
+  use.
+- **Boundaries:** the files it may change; what it must not do (change the
+  spec, the plan or other files, add a dependency).
+- **Commands:** how to run its focused tests (`cargo test --test hdr ac_hdr_003`),
+  and the environment it needs ([Parallel tasks](#parallel-tasks)).
+- **Checkpoint:** stop after red and report, unless the brief says the
+  tests already exist.
+
+## Review
+
+The orchestrator reviews each task's diff, not the implementer's
+transcript:
+
+- Every criterion of the task has a test, and the test proves it (it checks
+  the result the criterion names, with its limit).
+- The code does what the requirement says, in its terms, not only what the
+  tests check.
+- The task stayed in its files and its scope; nothing was added "for later".
+- Tests changed after red are explained.
+- The focused tests and then the full suite pass when the orchestrator runs
+  them.
+- The code matches the core's style: errors through `Error`, the glossary's
+  words in names and messages, no `unwrap` outside tests, comments that cite
+  the requirement or decision they implement.
+
+## Parallel tasks
+
+A task that runs beside others gets its own worktree (the Agent tool's
+`isolation: "worktree"`). In this repository that means:
+
+- **libvips:** the worktree has no `third_party/libvips/`. The brief sets
+  `LIBVIPS_DIR` to the main checkout's
+  `third_party/libvips/windows-x86_64` (or `linux-x86_64`), and on Windows
+  puts its `bin` folder on `PATH`.
+- **Build time:** each worktree has its own `target/` and builds the crate
+  and its dependencies from scratch, which takes minutes. Sharing a target
+  folder doesn't help, because cargo builds one at a time in it.
+- **Bringing it back:** implementers don't commit. The orchestrator takes
+  the worktree's diff and applies it to the branch, then commits it as the
+  task.
+
+When the tasks of a wave are short, running them one after another on the
+branch is faster than in worktrees.
+
+## When not to hand a task out
+
+The orchestrator does a task itself when explaining it would take longer
+than doing it (a few lines, a rename across two files), when it needs
+judgement the plan didn't settle, or when it is the wrap-up. Handing out
+is for tasks that are self-contained and large enough to pay for a
+subagent's cold start.
+
+## Stop and ask the owner
+
+- The spec is wrong, unclear or can't be met.
+- The plan needs another task, a split, or a criterion moved out.
+- A new dependency, or a change to CI or the pinned libvips.
+- A test can't be made to fail for the right reason, or can't be made to
+  pass without changing it.
+- A decision the plan left open that the owner should make. (Small ones
+  are made, marked _(My call.)_ and listed in the report.)
+
+## Report
+
+At the end, the orchestrator gives the owner:
+
+- **What works now**, in the glossary's terms.
+- **Criteria:** each one the plan covers, as passing, already green,
+  deferred (and where to) or checked another way.
+- **Deviations:** changes to the spec or the plan, tests changed after red,
+  tasks taken over, models changed, _my calls_.
+- **Measurements:** test times, and the numbers the plan asked for.
+- **For the owner:** the checks only the owner can make, and open
+  questions.
+
+When the owner asks for the pull request, its title is the plan's, its
+description is the report, and its checklist is the plan's tasks.

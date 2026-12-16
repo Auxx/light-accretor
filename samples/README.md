@@ -5,7 +5,7 @@ its tests. They are committed to the repository and may be published with
 it.
 
 The `#` column refers to the wanted samples (S1–S14) in the
-[libvips feasibility check plan](../docs/superpowers/plans/2026-12-15-libvips-feasibility.md#task-0-sample-manifest-owner-in-parallel);
+[libvips feasibility check plan](../docs/plans/2026-12-15-libvips-feasibility.md#task-0-sample-manifest-owner-in-parallel);
 leave it empty if a file isn't one of them.
 
 For gain map JPEGs, the transfer function and primaries are those of the

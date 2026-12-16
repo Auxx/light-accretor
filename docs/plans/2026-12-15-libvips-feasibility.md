@@ -6,7 +6,7 @@
 **Goal:** Find out, before any requirements for the Rust core are written,
 what libvips 8.19.0 through rs-vips 0.8.0 does for Light Accretor's
 conversions, and what we have to write ourselves. Settle the **[verify]**
-items in [the brief](../../PROJECT_BRIEF.md) sections 2 and 3 (libvips),
+items in [the brief](../PROJECT_BRIEF.md) sections 2 and 3 (libvips),
 record the answers as decisions, and leave a set of reference images and a
 round-trip checker that the core's tests can reuse.
 
