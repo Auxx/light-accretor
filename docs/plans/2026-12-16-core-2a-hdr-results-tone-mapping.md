@@ -1,6 +1,6 @@
 # Core, part 2a: HDR Results and Tone Mapping
 
-> Status: **In progress** (tasks 0 of 6)
+> Status: **In progress** (tasks 2 of 6)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 1](2026-12-15-core-1-formats-sizing-cli.md),
 > before [part 2b](2026-12-16-core-2b-gain-maps.md) and
 > [part 3](2026-12-15-core-3-metadata.md). Starts when part 1 is merged.
