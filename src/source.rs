@@ -16,7 +16,8 @@ use crate::colour::{self, Mat, Primaries};
 use crate::vips;
 use crate::{Error, Result};
 
-/// The loaders a source may be opened with (REQ-FMT-001).
+/// The loaders a source may be opened with (REQ-FMT-001), in the order of
+/// `ALLOWED_LOADERS` in `lib.rs`, their classes.
 pub const LOADERS: &[&str] = &[
     "pngload", "jpegload", "uhdrload", "jxlload", "webpload", "heifload",
 ];
@@ -320,18 +321,20 @@ impl Source {
             }
             _ => Error::NotSupported(UNKNOWN.into()),
         })?;
-        if !crate::ALLOWED_LOADERS.iter().any(|a| class.starts_with(a)) {
-            return Err(Error::NotSupported(UNKNOWN.into()));
-        }
+        // The loader comes from its class, not from the image's `vips-loader`
+        // field: libvips caches the image by file name, and decoding a gain
+        // map JPEG's base image rewrites that field to `jpegload_buffer`.
+        let loader = crate::ALLOWED_LOADERS
+            .iter()
+            .zip(LOADERS)
+            .find(|(a, _)| class.starts_with(*a))
+            .map(|(_, l)| (*l).to_string())
+            .ok_or_else(|| Error::NotSupported(UNKNOWN.into()))?;
         let image = VipsImage::new_from_file_with_opts(
             name,
             VOption::new().set("fail_on", FailOn::Truncated as i32),
         )
         .map_err(|e| Error::Damaged(vips::take_error(&e.to_string())))?;
-        let loader = vips::string(&image, "vips-loader").unwrap_or_default();
-        if !LOADERS.contains(&loader.as_str()) {
-            return Err(Error::NotSupported(UNKNOWN.into()));
-        }
         if loader == "heifload" {
             // A HEIF with HEVC opens, and fails only when its pixels are
             // decoded (LV-12).
@@ -370,13 +373,10 @@ impl Source {
 
     /// Decodes the image into the working colour space, upright
     /// (REQ-FMT-003, REQ-META-005). Lazy: the pixels are computed when a
-    /// result is written.
+    /// result is written. A gain map JPEG gives its base image, decoded like
+    /// any SDR source (REQ-HDR-007); its HDR rendition is
+    /// [`crate::hdr::gainmap::rendition`].
     pub fn decode(&self) -> Result<Working> {
-        if self.encoding.gain_map {
-            return Err(Error::NotImplemented(
-                "converting gain map JPEG sources (REQ-HDR-005 to 007)".into(),
-            ));
-        }
         let image = self.image.autorot()?;
         let image = if self.loader == "heifload" {
             full_range(&image, self.encoding.bits)?

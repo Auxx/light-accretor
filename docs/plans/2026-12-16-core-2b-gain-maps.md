@@ -1,6 +1,6 @@
 # Core, part 2b: Gain Map JPEGs
 
-> Status: **In progress** (tasks 2 of 5)
+> Status: **In progress** (tasks 3 of 5)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2a](2026-12-16-core-2a-hdr-results-tone-mapping.md),
 > before [part 3](2026-12-15-core-3-metadata.md). Starts when part 2a is
 > merged.
@@ -172,3 +172,18 @@ report.
   gain map step alone.
 - `formats::ac_fmt_008_6_lower_effort_is_larger_and_faster` (a timing test)
   failed once under a loaded machine and passed on its own.
+- Task 3 also changed `encode::resolve` (a gain map JPEG's SDR result is its
+  base image, not tone-mapped) and `process.rs` (PQ and HLG results come
+  from the rendition, made once per source; `PeakCache` became
+  `SourceCache`). _(My calls.)_ AC-HDR-005.2's test changed after red: the
+  peak is the largest luminance, as the spike measured 709 and 1018 nits.
+- Task 3's implementer left a stray `python -` process running, which held
+  back its final report for about 25 minutes; the orchestrator stopped it
+  and checked the work itself. Its measurements weren't reported; the tests
+  check the limits.
+- Bug found by running the tests on one thread: decoding a gain map JPEG's
+  pixels rewrites `vips-loader` to `jpegload_buffer` on the image libvips
+  caches for the file name, so the file failed to open a second time.
+  `Source::open` now takes the loader from its class; a test failed first.
+- `tests/cli.rs`'s "waits for part 2" sample (AC-CLI-003.1) was updated with
+  Task 3, since S8 now converts (moved from Task 5).

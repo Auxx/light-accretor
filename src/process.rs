@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::encode::{self, Resolved};
+use crate::hdr::gainmap;
 use crate::hdr::peak::{self, Peak};
 use crate::settings::Output;
 use crate::sizing;
@@ -45,20 +46,53 @@ pub fn encode_result(
     working: &Working,
     output: &Output,
 ) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
-    encode_result_cached(source, working, output, &PeakCache::new())
+    encode_result_cached(source, working, output, &SourceCache::new())
 }
 
-/// A source's peak, found at most once for all its outputs (REQ-HDR-003).
-pub type PeakCache = OnceCell<Peak>;
+/// What is found at most once for all of a source's outputs: its peak
+/// (REQ-HDR-003) and, for a gain map JPEG, its HDR rendition (REQ-HDR-005).
+#[derive(Default)]
+pub struct SourceCache {
+    peak: OnceCell<Peak>,
+    rendition: OnceCell<Working>,
+}
+
+impl SourceCache {
+    pub fn new() -> SourceCache {
+        SourceCache::default()
+    }
+
+    /// The peak, if it has been found.
+    pub fn get(&self) -> Option<&Peak> {
+        self.peak.get()
+    }
+
+    pub fn get_or_init(&self, f: impl FnOnce() -> Peak) -> &Peak {
+        self.peak.get_or_init(f)
+    }
+}
 
 /// [`encode_result`] that finds the source's peak, when an output needs it,
 /// only if `cache` doesn't hold it yet. `working` is the full-size decode.
+/// A PQ or HLG result of a gain map JPEG is made from its HDR rendition
+/// instead of `working`, its base image (REQ-HDR-005).
 pub fn encode_result_cached(
     source: &Source,
     working: &Working,
     output: &Output,
-    cache: &PeakCache,
+    cache: &SourceCache,
 ) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
+    let from_rendition =
+        source.encoding.gain_map && encode::resolve(output, &source.encoding)?.target.is_hdr();
+    let working = if from_rendition {
+        if cache.rendition.get().is_none() {
+            let r = gainmap::rendition(source).map_err(|e| damaged_or(source, e))?;
+            let _ = cache.rendition.set(r);
+        }
+        cache.rendition.get().unwrap_or(working)
+    } else {
+        working
+    };
     encode_with(&source.encoding, working, output, || {
         if let Some(p) = cache.get() {
             return Ok(*p);
@@ -125,7 +159,7 @@ pub fn process_output(
     output: &Output,
     path: &Path,
 ) -> Result<Processed> {
-    process_output_cached(source, working, output, path, &PeakCache::new())
+    process_output_cached(source, working, output, path, &SourceCache::new())
 }
 
 /// [`process_output`] with a peak shared by the outputs of one source.
@@ -134,7 +168,7 @@ pub fn process_output_cached(
     working: &Working,
     output: &Output,
     path: &Path,
-    cache: &PeakCache,
+    cache: &SourceCache,
 ) -> Result<Processed> {
     let start = Instant::now();
     let (bytes, resolved, (width, height)) = encode_result_cached(source, working, output, cache)?;
@@ -159,7 +193,7 @@ pub fn process(source: &Source, outputs: &[Output], folder: &Path) -> Vec<Result
             return outputs.iter().map(|_| Err(clone_error(&e, &msg))).collect();
         }
     };
-    let cache = PeakCache::new();
+    let cache = SourceCache::new();
     outputs
         .iter()
         .map(|o| {

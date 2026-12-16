@@ -850,12 +850,12 @@ pub fn run_rows(
     let mut results = Vec::new();
     // Rows are grouped by input, so each source is decoded once.
     let mut cache: Option<(String, Result<Opened>)> = None;
-    let mut peaks = process::PeakCache::new();
+    let mut peaks = process::SourceCache::new();
     for row in rows {
         let key = row.input.label();
         if cache.as_ref().is_none_or(|(k, _)| *k != key) {
             cache = Some((key.clone(), open_input(&row.input, samples)));
-            peaks = process::PeakCache::new();
+            peaks = process::SourceCache::new();
         }
         let opened = &cache.as_ref().unwrap().1;
         let result = run_row(row, opened, &peaks, samples, out);
@@ -878,7 +878,7 @@ pub fn run_rows(
 fn run_row(
     row: &Row,
     opened: &Result<Opened>,
-    peaks: &process::PeakCache,
+    peaks: &process::SourceCache,
     samples: &Path,
     out: &Path,
 ) -> RowResult {
@@ -969,7 +969,7 @@ fn run_row(
 /// The source's peak (× SDR white) for a tone-mapped result, as the core
 /// finds it (D-2.5); the check's tone mapping uses the value
 /// AC-HDR-003.3 proves. 1 when the result isn't tone-mapped.
-fn peak_for(resolved: &Resolved, opened: &Opened, peaks: &process::PeakCache) -> Result<f64> {
+fn peak_for(resolved: &Resolved, opened: &Opened, peaks: &process::SourceCache) -> Result<f64> {
     if resolved.tone_map.is_none() {
         return Ok(1.0);
     }

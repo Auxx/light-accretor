@@ -1,13 +1,15 @@
 //! REQ-SIZE: sizing (docs/requirements/sizing.md). Tests are named after
 //! the acceptance criteria they prove.
 //!
-//! Waiting for part 2 (REQ-HDR): REQ-SIZE-006, resizing gain map JPEGs.
+//! Waiting for part 2b, task 4: AC-SIZE-006.1 to 006.3 (resizing gain map
+//! JPEGs into gain map JPEGs).
 
 mod common;
 
 use common::*;
 use light_accretor::check::{self, Class, refs};
-use light_accretor::settings::{Anchor, Fit, Format, HdrHandling, Output};
+use light_accretor::hdr::gainmap;
+use light_accretor::settings::{Anchor, BitDepth, Fit, Format, HdrHandling, Output};
 use light_accretor::sizing::{self, plan};
 use light_accretor::source::Working;
 use light_accretor::{Error, process, vips};
@@ -458,4 +460,41 @@ fn ac_size_005_2_s14_keeps_its_alpha_shape() {
             "an icon pixel isn't black: {p:?}"
         );
     }
+}
+
+// ---------------------------------------------------------------- REQ-SIZE-006
+
+#[test]
+fn ac_size_006_4_other_results_of_a_gain_map_jpeg_resize_its_rendition_with_mitchell() {
+    let s = open("lr/sample.jpg");
+    let mut o = output("pq-400", Format::Avif);
+    o.hdr = Some(HdrHandling::Pq);
+    o.lossless = true;
+    o.bit_depth = BitDepth::Bits(12);
+    o.fit = Fit::Box {
+        width: Some(400),
+        height: Some(400),
+    };
+    let dir = temp();
+    let r = write(&s, &s.decode().unwrap(), &o, dir.path());
+    assert_eq!((r.width, r.height), (400, 225));
+    assert_eq!(r.resolved.depth, 12);
+
+    // The core's own HDR rendition at full boost, resized by `resize` and
+    // mitchell (not `thumbnail_image`'s lanczos3).
+    let rendition = gainmap::rendition(&s).unwrap();
+    let expected = check::expected(&rendition, &o).unwrap();
+    assert_eq!(
+        (expected.reference.width, expected.reference.height),
+        (400, 225)
+    );
+    let class = class(&r.resolved, &s.encoding, true);
+    assert!(matches!(class, Class::Bit12), "{class:?}");
+    assert_passes(
+        "S5 as PQ AVIF at 400×400",
+        &r.path,
+        &r.resolved,
+        &expected,
+        class,
+    );
 }

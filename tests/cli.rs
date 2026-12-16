@@ -182,20 +182,19 @@ fn ac_cli_003_1_a_folder_adds_its_supported_files() {
         "format=png",
     ]);
     let written = files(&out);
-    // android.jpg, a gain map JPEG, waits for part 2.
     assert_eq!(
         written,
-        ["android2-out.png", "fh-out.png", "settings-out.png"],
+        [
+            "android-out.png",
+            "android2-out.png",
+            "fh-out.png",
+            "settings-out.png"
+        ],
         "{}",
         text(&run.stderr)
     );
     let lines = text(&run.stdout);
-    assert_eq!(lines.lines().count(), 3, "{lines}");
-    assert!(
-        text(&run.stderr).contains("android.jpg"),
-        "{}",
-        text(&run.stderr)
-    );
+    assert_eq!(lines.lines().count(), 4, "{lines}");
 }
 
 #[test]

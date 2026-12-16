@@ -139,9 +139,19 @@ pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
             },
             // An SDR result of an HDR source is tone-mapped, with the SDR
             // result's primaries rules (REQ-HDR-003).
+            // A gain map JPEG gives its own base image instead, not
+            // tone-mapped, with its own primaries for "keep" (REQ-HDR-007).
+            HdrHandling::Sdr if source.gain_map => sdr_target(output, &source.kept),
             HdrHandling::Sdr => {
                 tone_map = Some(output.knee);
                 sdr_target(output, &tone_mapped_kept(source))
+            }
+            // A gain map JPEG source keeps its own base image and gain map
+            // (REQ-HDR-006; part 2b, task 4).
+            HdrHandling::GainMap if source.gain_map => {
+                return Err(Error::NotImplemented(
+                    "converting a gain map JPEG to a gain map JPEG (REQ-HDR-006)".into(),
+                ));
             }
             // The base image is the tone-mapped source in Display P3,
             // whatever the primaries setting (REQ-HDR-004).
