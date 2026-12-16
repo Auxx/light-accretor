@@ -118,7 +118,7 @@ change while building.)_
   (AC-REL-001.4), none skipped. Keep the run time in check: S13 at full
   size only where a criterion needs it; note the Linux and Windows test
   times in the pull request.
-- [ ] Measure the malloc arena limit again (D-1.7) on Linux with the core:
+- [x] Measure the malloc arena limit again (D-1.7) on Linux with the core:
   S13 through the test profile's outputs with and without
   `MALLOC_ARENA_MAX=2` (peak RSS and time); record the result in D-1.7 and
   say how the core sets it (environment at start, `mallopt`, or another
@@ -126,8 +126,7 @@ change while building.)_
 
 ### Task 7: Wrap-up
 
-- [ ] `cargo fmt`, Clippy with `-D warnings`, tests on Windows and Fedora
-  (Windows done; Fedora open).
+- [x] `cargo fmt`, Clippy with `-D warnings`, tests on Windows and Fedora.
 - [ ] Owner's browser check of the `check` page for this pull request's
   sections (formats, colour primaries, repaired HDR PNGs, custom primaries,
   transparency, orientation, fits, resizing HDR).
@@ -137,10 +136,15 @@ change while building.)_
 
 ## Notes from part 1
 
-- **Done on Windows** (2026-12-16): every test passes, the `check` profile's
-  92 rows pass. Linux runs in the PR checks; the Fedora run and the owner's
-  browser check are still open, and so is the malloc arena measurement
-  (Task 6), which needs Linux; `init()` already sets two arenas (D-1.7).
+- **Done on Windows, Ubuntu (PR checks) and Fedora 45 (WSL 2)**
+  (2026-12-16): every test passes, the `check` profile's 92 rows pass. The
+  owner's browser check is still open.
+- **Fedora found a race:** with 20 threads, a test that made a libvips image
+  before calling `init()` crashed while another test thread was still
+  starting libvips (SIGSEGV in `vips_object_set_from_string`). The core's
+  entry points that make images now call `init()` themselves.
+- **Malloc arenas** (D-1.7): two arenas peak 0.6–1.4 GB lower than glibc's
+  default on S13 at the same speed; `init()` sets them.
 - **Opt-level 2** for `dev` and `test` (the package and its dependencies):
   the test run takes about a minute on Windows, 42 s of it the full `check`.
 - **Requirement changes** from the first measurements, all marked _my call_

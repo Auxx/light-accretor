@@ -250,6 +250,7 @@ pub struct Opened {
 }
 
 pub fn open_input(input: &Input, samples: &Path) -> Result<Opened> {
+    crate::init()?;
     match input {
         Input::Sample(_, file) => {
             let source = Source::open(&samples.join(file))?;

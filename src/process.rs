@@ -53,6 +53,7 @@ pub fn encode_working(
     working: &Working,
     output: &Output,
 ) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
+    crate::init()?;
     let resolved = encode::resolve(output, encoding)?;
     let plan = sizing::plan(
         working.width() as u32,

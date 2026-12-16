@@ -83,11 +83,16 @@ LV-n and RV-n are the problems in
     - On Linux, the core limits glibc's malloc arenas (`MALLOC_ARENA_MAX=2`
     cut the peak by 0.3–0.5 GB at the same speed) or uses another
     allocator; it's measured again in the core.
-  - Part 1 sets the limit in `init()`, before libvips starts its threads,
+    - Part 1 sets the limit in `init()`, before libvips starts its threads,
     with `mallopt(M_ARENA_MAX, 2)`, unless `MALLOC_ARENA_MAX` is already
-    set (so a measurement can override it). The measurement with the core
-    on Linux is still to do: it needs a Linux machine (Task 6 of the part 1
-    plan).
+    set (so a measurement can override it).
+  - Measured with the core (Fedora 45 in WSL 2, 20 threads, the pinned
+    libraries, 2026-12-16): S13 (36 MP) written as an HLG PNG, an HLG AVIF,
+    a PQ JPEG XL and a PQ AVIF with a long edge of 2000, three runs each.
+    glibc's default (`MALLOC_ARENA_MAX=160`, 8 per core): peak 3.1–3.4 GB,
+    16.4–16.7 s. The core's two arenas: peak 2.1–2.6 GB, 15.9–16.1 s
+    (`MALLOC_ARENA_MAX=2` from the environment: 2.0 GB, the same). Two
+    arenas stay: 0.6–1.4 GB less at the same speed.
 
   (Owner decision, 2026-12-15.)
 

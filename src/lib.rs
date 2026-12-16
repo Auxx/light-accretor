@@ -13,7 +13,10 @@
 //! 5. per output, set the colour encoding ([`encode`], REQ-FMT-005 to 007);
 //! 6. encode with the output's settings (REQ-FMT-008, 009).
 //!
-//! Call [`init`] once before anything else.
+//! Call [`init`] before anything else; the entry points that make libvips
+//! images ([`Source::open`], [`process::encode_working`],
+//! [`vips::from_floats`]) call it themselves, since libvips must not be
+//! used from one thread while another is still starting it.
 
 pub mod check;
 pub mod colour;

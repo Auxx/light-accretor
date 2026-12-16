@@ -175,6 +175,7 @@ pub fn from_floats(
     bands: usize,
     interpretation: Interpretation,
 ) -> Result<VipsImage> {
+    crate::init()?;
     let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_ne_bytes()).collect();
     let image = VipsImage::new_from_memory_copy(
         &bytes,

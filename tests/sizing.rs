@@ -294,6 +294,7 @@ fn ac_size_003_3_the_uncropped_side_doesnt_matter() {
 
 #[test]
 fn ac_size_004_1_highlights_survive_without_rings() {
+    init();
     let r = refs::highlights();
     let w = r.to_working().unwrap();
     for p in [50, 30] {
@@ -325,6 +326,7 @@ fn quadrants(data: &[f32], w: usize, h: usize) -> [f64; 4] {
 
 #[test]
 fn ac_size_004_2_fine_detail_keeps_its_brightness() {
+    init();
     let r = refs::detail();
     let want = quadrants(&r.data, r.width, r.height);
     let w = r.to_working().unwrap();
