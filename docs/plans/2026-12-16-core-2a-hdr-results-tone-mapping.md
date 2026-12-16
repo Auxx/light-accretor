@@ -179,5 +179,15 @@ Full checks on Windows and Fedora; MVP status for area 2; the report.
   JPEG's flattening, so that the background keeps its colour.
 - libvips caches loads by file name: tests that decode two results must give
   them different names.
+- REQ-CLI-005's Tone mapping row changed (owner decision, 2026-12-16): S13
+  with a long edge of 2000 (the check test took 140 s with S13 at full
+  size), and `patches` as lossless WebP (lossy WebP's 4:2:0 chroma gave
+  p99 35.7 at the patches' saturated edges, against the Lossy limit of 35;
+  quality 100 gave the same). Lossless 16-bit PNG rows of HDR sources pass
+  **Exact**.
+- Test times (2026-12-16), whole workspace: Windows 2 min 8 s (the check
+  test 107 s, `hdr` 5 s), Fedora (WSL) 2 min 7 s with the test build (the
+  check test 91 s, `hdr` 5 s). Part 1: about 1 min on Windows (the check
+  test 45 s).
 - HDR results are computed twice: once to measure their light levels, once
   by the saver.
