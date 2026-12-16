@@ -19,7 +19,7 @@ use crate::colour::{self};
 use crate::hdr::light;
 use crate::hdr::tonemap::{KneeCurve, tone_map};
 use crate::settings::{BitDepth, Format, HdrHandling, Output, PrimariesSetting};
-use crate::source::{Encoding, Kept, Working, parallel_pixels, profile_to_scrgb};
+use crate::source::{ColourPrimaries, Encoding, Kept, Working, parallel_pixels, profile_to_scrgb};
 use crate::vips;
 use crate::{Error, Result};
 
@@ -136,7 +136,7 @@ pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
             // result's primaries rules (REQ-HDR-003).
             HdrHandling::Sdr => {
                 tone_map = Some(output.knee);
-                sdr_target(output, source)
+                sdr_target(output, &tone_mapped_kept(source))
             }
             HdrHandling::GainMap => {
                 return Err(Error::NotImplemented(
@@ -146,7 +146,7 @@ pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
         }
     } else {
         // An SDR source stays SDR, whatever the HDR handling (REQ-HDR-001).
-        sdr_target(output, source)
+        sdr_target(output, &source.kept)
     };
     let depth = depth(output, &target, source.bits)?;
     Ok(Resolved {
@@ -162,10 +162,26 @@ pub fn resolve(output: &Output, source: &Encoding) -> Result<Resolved> {
     })
 }
 
-/// The colour encoding of an SDR result (REQ-FMT-005, 006).
-fn sdr_target(output: &Output, source: &Encoding) -> Target {
+/// What "keep" means for the SDR result of an HDR source: the source's own
+/// primaries (REQ-FMT-006). `Encoding::kept` holds the HDR rule, which
+/// narrows sRGB to BT.2020; the BT.2020 fallback applies here only to
+/// Adobe RGB and custom primaries, whose profiles are HDR ones. _(My call
+/// for the fallback.)_
+fn tone_mapped_kept(source: &Encoding) -> Kept {
+    Kept::Standard(match source.primaries {
+        ColourPrimaries::Srgb => Standard::Srgb,
+        ColourPrimaries::DisplayP3 => Standard::DisplayP3,
+        ColourPrimaries::Bt2020 | ColourPrimaries::AdobeRgb | ColourPrimaries::Custom => {
+            Standard::Bt2020
+        }
+    })
+}
+
+/// The colour encoding of an SDR result (REQ-FMT-005, 006), with `kept`
+/// what "keep" means for it.
+fn sdr_target(output: &Output, kept: &Kept) -> Target {
     match output.primaries {
-        PrimariesSetting::Keep => match &source.kept {
+        PrimariesSetting::Keep => match kept {
             Kept::Standard(s) => Target::Sdr { primaries: *s },
             Kept::Profile(p) => Target::SdrProfile { profile: p.clone() },
         },

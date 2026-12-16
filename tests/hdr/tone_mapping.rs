@@ -288,6 +288,60 @@ fn clli(path: &Path) -> (Option<i32>, Option<i32>) {
 
 // ---------------------------------------------------------------- REQ-HDR-001
 
+/// The `ramp` reference as a 16-bit PQ PNG with `cICP` 1/16: HDR with sRGB
+/// (BT.709) primaries.
+fn pq_png_with_srgb_primaries(dir: &Path) -> PathBuf {
+    use rs_vips::voption::{Setter, VOption};
+    init();
+    let w = refs::ramp().to_working().unwrap();
+    let mut img = w
+        .rgb
+        .scRGB2CICP_with_opts(
+            VOption::new()
+                .set("colour_primaries", 1)
+                .set("transfer_characteristics", 16)
+                .set("depth", 16),
+        )
+        .unwrap();
+    vips::remove_colour_metadata(&mut img);
+    img.set_int("cicp-colour-primaries", 1).unwrap();
+    img.set_int("cicp-transfer-characteristics", 16).unwrap();
+    img.set_int("cicp-matrix-coefficients", 0).unwrap();
+    img.set_int("cicp-full-range-flag", 1).unwrap();
+    let bytes = img
+        .pngsave_buffer_with_opts(VOption::new().set("bitdepth", 16))
+        .unwrap();
+    let path = dir.join("ramp-pq-srgb.png");
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn ac_hdr_003_an_sdr_result_keeps_the_hdr_sources_srgb_primaries() {
+    // REQ-FMT-006: "keep" is the source's primaries; only HDR results fall
+    // back to BT.2020.
+    let dir = temp();
+    let s = Source::open(&pq_png_with_srgb_primaries(dir.path())).unwrap();
+    assert!(s.encoding.is_hdr(), "{:?}", s.encoding);
+    let r = encode::resolve(&sdr_png("sdr", 0.75), &s.encoding).unwrap();
+    assert_eq!(
+        r.target,
+        Target::Sdr {
+            primaries: light_accretor::colour::icc::Standard::Srgb
+        }
+    );
+    // An HDR result of the same source is BT.2020.
+    let mut hdr = output("hdr", Format::Png);
+    hdr.hdr = Some(HdrHandling::Pq);
+    assert!(matches!(
+        encode::resolve(&hdr, &s.encoding).unwrap().target,
+        Target::Hdr {
+            primaries: light_accretor::colour::icc::Standard::Bt2020,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn ac_hdr_001_1_an_hdr_source_gives_an_sdr_result_as_webp() {
     let s = open("lr/sample.avif");

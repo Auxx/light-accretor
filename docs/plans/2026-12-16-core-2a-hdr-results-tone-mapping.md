@@ -185,6 +185,14 @@ Full checks on Windows and Fedora; MVP status for area 2; the report.
   p99 35.7 at the patches' saturated edges, against the Lossy limit of 35;
   quality 100 gave the same). Lossless 16-bit PNG rows of HDR sources pass
   **Exact**.
+- Fixes after the code review (2026-12-16), each with a test that failed
+  first: an SDR result of an HDR source keeps the source's sRGB or Display
+  P3 primaries (`Encoding::kept` holds the HDR rule; Adobe RGB and custom
+  HDR primaries fall back to BT.2020, _my call_); the measured peak leaves
+  out fully transparent pixels (owner decision, REQ-HDR-003 changed); the
+  JPEG XL reader ignores a box cut off at the end of the file. `inspect`
+  decodes only to measure the peak (its test was already green: the decode
+  is lazy). "SDR exports" became "SDR images" (glossary).
 - Test times (2026-12-16), whole workspace: Windows 2 min 8 s (the check
   test 107 s, `hdr` 5 s), Fedora (WSL) 2 min 7 s with the test build (the
   check test 91 s, `hdr` 5 s). Part 1: about 1 min on Windows (the check

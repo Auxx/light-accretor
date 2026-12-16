@@ -30,22 +30,24 @@ fn damaged(reason: &str) -> Error {
 }
 
 /// The codestream bytes of all `jxlc` and `jxlp` boxes, in file order.
-/// A box that runs past the end of the file is cut there.
+/// A box that runs past the end of the file is cut there, and a box cut off
+/// before its body starts is left out: whether the header is complete is
+/// for the bit reader to say.
 fn codestream_from_boxes(bytes: &[u8]) -> crate::Result<Vec<u8>> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos < bytes.len() {
-        let head = bytes
-            .get(pos..pos + 8)
-            .ok_or_else(|| damaged("truncated box header"))?;
+        let Some(head) = bytes.get(pos..pos + 8) else {
+            break;
+        };
         let size32 = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
         let kind = [head[4], head[5], head[6], head[7]];
         let (header_len, size) = match size32 {
             0 => (8, (bytes.len() - pos) as u64),
             1 => {
-                let large = bytes
-                    .get(pos + 8..pos + 16)
-                    .ok_or_else(|| damaged("truncated box header"))?;
+                let Some(large) = bytes.get(pos + 8..pos + 16) else {
+                    break;
+                };
                 let mut be = [0u8; 8];
                 be.copy_from_slice(large);
                 (16, u64::from_be_bytes(be))
@@ -62,9 +64,12 @@ fn codestream_from_boxes(bytes: &[u8]) -> crate::Result<Vec<u8>> {
         let body = bytes.get(pos + header_len..end).unwrap_or(&[]);
         match &kind {
             b"jxlc" => out.extend_from_slice(body),
-            b"jxlp" => {
-                out.extend_from_slice(body.get(4..).ok_or_else(|| damaged("short jxlp box"))?)
-            }
+            b"jxlp" => match body.get(4..) {
+                Some(part) => out.extend_from_slice(part),
+                // Cut off by the end of the file before its index ends.
+                None if end == bytes.len() => {}
+                None => return Err(damaged("short jxlp box")),
+            },
             _ => {}
         }
         if end >= bytes.len() {
@@ -422,6 +427,21 @@ mod tests {
             out.extend_from_slice(part);
         }
         out
+    }
+
+    #[test]
+    fn a_box_cut_off_after_a_complete_header_is_ignored() {
+        let mut bytes = with_jxlp_boxes(&codestream_of(&sample("lr/sample.jxl")), 4096);
+        // A last box that says 100 bytes, cut off after its 2-byte body.
+        bytes.extend_from_slice(&100u32.to_be_bytes());
+        bytes.extend_from_slice(b"jxlp");
+        bytes.extend_from_slice(&[0, 0]);
+        let nits = intensity_target(&bytes).unwrap().unwrap();
+        assert!((nits - 704.0).abs() < 0.5, "{nits}");
+        // And a box header itself cut off.
+        bytes.truncate(bytes.len() - 7);
+        let nits = intensity_target(&bytes).unwrap().unwrap();
+        assert!((nits - 704.0).abs() < 0.5, "{nits}");
     }
 
     fn saved_jxl(stonits: Option<f64>) -> Vec<u8> {

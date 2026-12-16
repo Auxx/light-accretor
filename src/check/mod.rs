@@ -179,9 +179,11 @@ pub fn describe(source: &Source) -> Vec<String> {
 /// The peak brightness of an HDR source and where it came from (REQ-CLI-004,
 /// D-2.5). Only a source that says nothing about it is decoded.
 fn peak_line(source: &Source) -> String {
-    let found = source
-        .decode()
-        .and_then(|working| peak::of_source(source, &working));
+    // Decoded only when the file doesn't state its peak.
+    let found = peak::from_file(source).and_then(|p| match p {
+        Some(p) => Ok(p),
+        None => source.decode().and_then(|w| peak::measure(&w)),
+    });
     match found {
         Ok(p) => format!(
             "peak brightness: {:.0} nits ({:.2}× SDR white), from {}",
@@ -538,7 +540,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ),
     (
         "Tone mapping",
-        "The SDR results look like normal SDR exports: midtones as bright as the source, highlights rolled off rather than clipped flat; knee 0.5 is flatter in the highlights than 0.95.",
+        "The SDR results look like normal SDR images: midtones as bright as the source, highlights rolled off rather than clipped flat; knee 0.5 is flatter in the highlights than 0.95.",
     ),
     (
         "SDR sources, HDR outputs",

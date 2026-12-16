@@ -135,7 +135,8 @@ the core's own, written in Rust over the pixel buffer:
   core reads from the file's header itself (LV-11); a gain map's
   `hdr-capacity-max` × SDR white; otherwise the 99.9th percentile of
   max(R,G,B) in BT.2020, measured on the full-size decoded image, before
-  resizing.
+  resizing, over the pixels that aren't fully transparent (owner decision,
+  2026-12-16).
   A peak below SDR white counts as SDR white. _(My call for the last
   sentence.)_
 

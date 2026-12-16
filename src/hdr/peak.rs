@@ -36,13 +36,19 @@ impl Peak {
 /// `hdr-capacity-max` comes between the intensity target and the
 /// measurement in part 2b.
 pub fn of_source(source: &Source, working: &Working) -> Result<Peak> {
+    match from_file(source)? {
+        Some(p) => Ok(p),
+        None => measure(working),
+    }
+}
+
+/// The peak the file states, without looking at its pixels: its content
+/// light level, then its JPEG XL intensity target (D-2.5).
+pub fn from_file(source: &Source) -> Result<Option<Peak>> {
     if let Some(p) = content_light_level(source) {
-        return Ok(p);
+        return Ok(Some(p));
     }
-    if let Some(p) = intensity_target(source)? {
-        return Ok(p);
-    }
-    measure(working)
+    intensity_target(source)
 }
 
 /// The MaxCLL of `clli-*` (PNG `cLLI`, AVIF `clli`), when it is set.
@@ -87,12 +93,24 @@ fn intensity_target(source: &Source) -> Result<Option<Peak>> {
 pub fn measure(working: &Working) -> Result<Peak> {
     let m = colour::convert(&colour::BT709, &colour::BT2020);
     let rows = m.map(|r| r.map(|v| v as f32));
+    // Fully transparent pixels aren't part of the picture (owner decision,
+    // 2026-12-16).
+    let alpha = match &working.alpha {
+        Some(a) => Some(vips::floats(a)?),
+        None => None,
+    };
     let mut maxima: Vec<f32> = {
         let rgb = vips::floats(&working.rgb)?;
         rgb.as_chunks::<3>()
             .0
             .iter()
-            .map(|p| {
+            .enumerate()
+            .filter(|(i, _)| {
+                alpha
+                    .as_ref()
+                    .is_none_or(|a| a.get(*i).is_some_and(|v| *v > 0.0))
+            })
+            .map(|(_, p)| {
                 rows.iter()
                     .map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2])
                     .fold(f32::MIN, f32::max)
@@ -131,6 +149,17 @@ mod tests {
 
     fn grey(v: f32) -> [f32; 3] {
         [v, v, v]
+    }
+
+    #[test]
+    fn fully_transparent_pixels_are_not_measured() {
+        // Half the image hides 10× SDR white under alpha 0; the visible
+        // half is at 0.5×, partly transparent pixels count.
+        let mut w = working(&[vec![grey(0.5); 200], vec![grey(10.0); 200]].concat(), 20);
+        let alpha: Vec<f32> = [vec![0.4f32; 200], vec![0.0; 200]].concat();
+        w.alpha = Some(vips::from_floats(&alpha, 20, 20, 1, Interpretation::BW).unwrap());
+        let p = measure(&w).unwrap();
+        assert!((p.value - 0.5).abs() < 1e-6, "{p:?}");
     }
 
     #[test]

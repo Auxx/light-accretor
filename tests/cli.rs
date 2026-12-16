@@ -390,6 +390,17 @@ fn ac_cli_004_peak_is_printed_with_its_origin() {
         l.contains("604 nits") && l.contains("intensity target"),
         "{l}"
     );
+    // A file whose pixels are damaged still has its content light level:
+    // S7 cut off in the middle of its image data (cLLI comes before it).
+    let dir = temp();
+    let bytes = std::fs::read("samples/fh.png").unwrap();
+    let cut = dir.path().join("fh-cut.png");
+    std::fs::write(&cut, &bytes[..bytes.len() * 3 / 5]).unwrap();
+    let l = peak_line(cut.to_str().unwrap());
+    assert!(
+        l.contains("562 nits") && l.contains("content light level"),
+        "{l}"
+    );
     // An SDR file has no peak to print.
     let b = inspect(&["samples/settings.png"]);
     assert!(!b[0].1.contains("peak brightness"), "{}", b[0].1);
