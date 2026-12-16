@@ -34,7 +34,7 @@ to their pull requests instead.
 | [Core, part 1](2026-12-15-core-1-formats-sizing-cli.md) | Reading and writing every format, sizing, the test CLI | Requirements for the core | Done (#6) |
 | [Core, part 2a](2026-12-16-core-2a-hdr-results-tone-mapping.md) | PQ and HLG results with light levels, tone mapping | Core, part 1 | Done (#8) |
 | [Core, part 2b](2026-12-16-core-2b-gain-maps.md) | Making gain map JPEGs, gain map JPEG sources | Core, part 2a | Done (#9) |
-| [Core, part 3](2026-12-15-core-3-metadata.md) | Metadata presets, DPI, XMP in gain map JPEGs | Core, part 2b | In progress (tasks 2 of 6) |
+| [Core, part 3](2026-12-15-core-3-metadata.md) | Metadata presets, DPI, XMP in gain map JPEGs | Core, part 2b | In progress (tasks 3 of 6) |
 
 **Part D, later steps (not planned yet).** Each step starts with its
 requirement files, which the owner reviews before its plans are written.

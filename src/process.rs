@@ -11,9 +11,11 @@ use std::time::{Duration, Instant};
 use crate::encode::{self, Resolved};
 use crate::hdr::gainmap;
 use crate::hdr::peak::{self, Peak};
+use crate::metadata;
 use crate::settings::Output;
 use crate::sizing;
 use crate::source::{Encoding, Source, Working};
+use crate::vips;
 use crate::{Error, Result};
 
 /// A result that was written.
@@ -101,7 +103,7 @@ pub fn encode_result_cached(
     } else {
         working
     };
-    encode_with(&source.encoding, working, output, || {
+    encode_with(&source.encoding, working, output, Some(source), || {
         if let Some(p) = cache.get() {
             return Ok(*p);
         }
@@ -125,8 +127,16 @@ fn encode_gain_map(
     let plan = sizing::plan(w as u32, h as u32, output.fit, output.anchor);
     let (pw, ph) = plan.size();
     encode::check_size(resolved.format, pw as i32, ph as i32)?;
-    let image = sizing::thumbnail_gain_map(&source.image, &plan, output.anchor)?;
-    let options = encode::saver_options(&resolved);
+    // The image carries the source's own fields: the preset starts from none
+    // (REQ-META-001), on a fresh copy (D-1.6).
+    let mut image = vips::copy(&sizing::thumbnail_gain_map(
+        &source.image,
+        &plan,
+        output.anchor,
+    )?)?;
+    let meta = metadata::for_result(source, output, &resolved, plan.size())?;
+    meta.apply(&mut image)?;
+    let options = encode::saver_options_keep(&resolved, Some(meta.keep));
     let bytes = encode::save(&image, &options)?;
     Ok((bytes, resolved, plan.size()))
 }
@@ -139,13 +149,14 @@ pub fn encode_working(
     working: &Working,
     output: &Output,
 ) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
-    encode_with(encoding, working, output, || peak::measure(working))
+    encode_with(encoding, working, output, None, || peak::measure(working))
 }
 
 fn encode_with(
     encoding: &Encoding,
     working: &Working,
     output: &Output,
+    source: Option<&Source>,
     find_peak: impl FnOnce() -> Result<Peak>,
 ) -> Result<(Vec<u8>, Resolved, (u32, u32))> {
     crate::init()?;
@@ -162,8 +173,18 @@ fn encode_with(
         output.anchor,
     );
     let sized = sizing::apply(working, &plan)?;
-    let image = encode::encode(&sized, &resolved, peak)?;
-    let options = encode::saver_options(&resolved);
+    let mut image = encode::encode(&sized, &resolved, peak)?;
+    // A result with a source carries the metadata its preset asks for
+    // (REQ-META-001); one without (the check's references) only its colour.
+    let keep = match source {
+        Some(source) => {
+            let meta = metadata::for_result(source, output, &resolved, plan.size())?;
+            meta.apply(&mut image)?;
+            Some(meta.keep)
+        }
+        None => None,
+    };
+    let options = encode::saver_options_keep(&resolved, keep);
     let bytes = encode::save(&image, &options)?;
     Ok((bytes, resolved, plan.size()))
 }

@@ -217,7 +217,8 @@ both; MVP status for area 4 and step 2 marked done; the report.
   comments and unused `xmlns:` declarations. Adobe's HDR schema is
   `http://ns.adobe.com/hdr-metadata/1.0/` (prefix `hdr_metadata`, in S3).
   No sample has `exif:GPS…` or `tiff:Orientation` in its XMP; the tests add
-  them. S10's XMP is only `xmpNote:HasExtendedXMP`, so cleaned it is empty.
+  them. S10's XMP (read as a whole) has `xmpNote:HasExtendedXMP` and, in a
+  second description, `GCamera:shot_log_data`, which a cleaned packet keeps.
 - Task 2: S6's `iptc-data` starts with `Photoshop 3.0\0` and holds
   resources 1005 and 1036, no IPTC-NAA; S10 has an EXIF thumbnail (IFD1);
   every sample's EXIF is little-endian.
