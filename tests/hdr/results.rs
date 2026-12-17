@@ -128,7 +128,7 @@ fn ac_hdr_001_3_a_choice_the_format_lacks_is_an_error_naming_the_choices() {
     ];
     for (f, h, first, last) in cases {
         let o = with_hdr(&format!("{}-{}", f.key(), h.key()), f, h);
-        let path = dir.path().join(process::result_name(&s.path, &o));
+        let path = dir.path().join(process::result_name(&s, &o).unwrap());
         let e = process::process_output(&s, &w, &o, &path)
             .expect_err(&format!("{f} with {}", h.key()))
             .to_string();
