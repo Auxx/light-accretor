@@ -1,6 +1,6 @@
 # Developer tools in xtask
 
-> Status: **Approved** (owner, 2026-12-17)
+> Status: **In progress** (tasks 0 of 6)
 > Roadmap: none; tooling outside the [MVP](2026-12-16-mvp-roadmap.md),
 > which can run beside its next steps. Starts when the pull request with
 > this plan is merged.
