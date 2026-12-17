@@ -283,3 +283,8 @@ both; MVP status for area 4 and step 2 marked done; the report.
 - `inspect` printed libvips' resolution as the DPI (25 for S3, 72 for a PNG
   without `pHYs`); it now prints the core's reading of the source's DPI, or
   "none" (orchestrator, REQ-CLI-004, REQ-META-006).
+- Wrap-up (2026-12-17): fmt, Clippy and `cargo test --workspace` pass on
+  Windows (221 s, the check test 154 s) and Fedora 45 in WSL (203 s, the
+  check test 132 s); the release `check` writes 275 results, none failing,
+  on Windows (138 s) and Fedora (122 s). Waiting for the owner's browser
+  check of the whole page (MVP exit criteria 2 and 3 from the CLI).
