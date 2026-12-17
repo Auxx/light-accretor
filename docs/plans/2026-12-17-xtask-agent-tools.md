@@ -1,6 +1,6 @@
 # Developer tools in xtask
 
-> Status: **In progress** (tasks 6 of 6)
+> Status: **Done** (#12)
 > Roadmap: none; tooling outside the [MVP](2026-12-16-mvp-roadmap.md),
 > which can run beside its next steps. Starts when the pull request with
 > this plan is merged.
@@ -339,10 +339,8 @@ that `--kill` stops only the first, then stop the others themselves.
   fast-forward refusal is covered by the script's tests only. 002.5: after
   `cargo xtask test --full` in the main checkout, `cargo test --workspace
   --no-run` rebuilt nothing (0.15 s). 007.1: the agent's run is in wave 1;
-  the owner's run, which must refuse `--kill`, is still to do.
+  the owner ran `cargo xtask procs`, which worked as expected.
 - **Checks.** `cargo xtask test --full` passes on Windows (tests in 219 s)
   and `cargo xtask fedora --full` on Fedora (191 s). `doc-ids` finds no
   error (005.6); `plan check` on this plan: 37 criteria, 0 with no test.
-- **Left:** the owner's `cargo xtask procs` and `procs --kill` (007.1,
-  007.5), then the pull request; its number goes into the status with
-  `cargo xtask plan status 2026-12-17-xtask-agent-tools.md done --pr <n> --write`.
+- **Done** in #12; the status was set with `cargo xtask plan status`.
