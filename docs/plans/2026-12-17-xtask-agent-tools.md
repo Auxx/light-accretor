@@ -311,3 +311,38 @@ that `--kill` stops only the first, then stop the others themselves.
   the line in `implementer.md`, `implementation.md`'s commands, the full
   checks on Fedora through `cargo xtask fedora --full`, and removing
   `#![allow(dead_code)]` from `main.rs`.
+
+### Wrap-up (2026-12-17)
+
+- **Dead code.** `#![allow(dead_code)]` is gone from `main.rs`. It hid
+  `summary::print` and `print_red`, which nothing calls (`test.rs` uses
+  `render`/`render_red`); they were removed, so **Interfaces** is out of
+  date on that point.
+- **Help.** `cargo xtask test --help` lost its indentation: the usage text
+  ended its lines with `\`, which strips the next line's leading spaces. It
+  is now a plain multi-line literal, and the skill says so for new commands.
+- **A test changed on Fedora.** `ac_dev_002_5_on_windows_path_starts_with_the_libvips_bin_folder`
+  failed under Linux: its old `PATH` entry `C:\old` contains `:`, Linux's
+  separator. The code is right (it runs only on Windows); the entry is now
+  `old`, and the test still fails if the old `PATH` is dropped.
+- **Documents.** The skill `.claude/skills/xtask/SKILL.md`; the
+  implementer runs `cargo xtask test`, `test --red` and `procs --kill`;
+  `implementation.md` names the xtask commands for the full checks, red,
+  plan status, Fedora and the wrap-up, and says that worktrees need no
+  libvips environment. _(My call.)_ It also says that the orchestrator makes
+  the worktrees from the plan's branch, as waves 1 and 2 did, because the
+  Agent tool's `isolation: "worktree"` makes them from `master`.
+- **Checked another way.** 004.2: with a change to a tracked file in the
+  Fedora checkout, `cargo xtask fedora --test sizing` printed "the Fedora
+  checkout has uncommitted changes; left as it is", exited with 1 and left
+  `HEAD` where it was (the change was undone afterwards); the
+  fast-forward refusal is covered by the script's tests only. 002.5: after
+  `cargo xtask test --full` in the main checkout, `cargo test --workspace
+  --no-run` rebuilt nothing (0.15 s). 007.1: the agent's run is in wave 1;
+  the owner's run, which must refuse `--kill`, is still to do.
+- **Checks.** `cargo xtask test --full` passes on Windows (tests in 219 s)
+  and `cargo xtask fedora --full` on Fedora (191 s). `doc-ids` finds no
+  error (005.6); `plan check` on this plan: 37 criteria, 0 with no test.
+- **Left:** the owner's `cargo xtask procs` and `procs --kill` (007.1,
+  007.5), then the pull request; its number goes into the status with
+  `cargo xtask plan status 2026-12-17-xtask-agent-tools.md done --pr <n> --write`.
