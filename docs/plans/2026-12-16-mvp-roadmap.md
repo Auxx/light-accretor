@@ -42,7 +42,7 @@ to their pull requests instead.
 | --- | --- | --- | --- |
 | Requirements for profiles and batches (no plan file) | REQ-PROF, REQ-BATCH, REQ-CLI-006 and 007 | Core, part 3 | Done (#13) |
 | [Profiles](2026-12-17-profiles.md) | The profile model and store, the CLI's `profile` | Requirements for profiles and batches | Done (#16) |
-| [Batches](2026-12-17-batches.md) | Adding source images, naming, checks, running, the CLI's `run` | Profiles | In progress (tasks 2 of 5) |
+| [Batches](2026-12-17-batches.md) | Adding source images, naming, checks, running, the CLI's `run` | Profiles | In progress (tasks 3 of 5) |
 
 **Part E, later steps (not planned yet).** Each step starts with its
 requirement files, which the owner reviews before its plans are written.
