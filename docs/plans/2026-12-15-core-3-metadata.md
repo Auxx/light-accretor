@@ -270,3 +270,5 @@ both; MVP status for area 4 and step 2 marked done; the report.
   orchestrator replaced two raw NUL bytes in `jpeg.rs`'s source with `\0`.
   `ac_fmt_008_6` (timing) failed once under the full suite again and passed
   on its own.
+- Task 5 on Fedora 45 (WSL, pinned libvips): the `metadata` unit tests (44)
+  and `tests/metadata.rs` (30, 26 s) pass (AC-META-008.4).
