@@ -36,14 +36,21 @@ to their pull requests instead.
 | [Core, part 2b](2026-12-16-core-2b-gain-maps.md) | Making gain map JPEGs, gain map JPEG sources | Core, part 2a | Done (#9) |
 | [Core, part 3](2026-12-15-core-3-metadata.md) | Metadata presets, DPI, XMP in gain map JPEGs | Core, part 2b | Done (#10) |
 
-**Part D, later steps (not planned yet).** Each step starts with its
+**Part D, profiles and batches (MVP step 4).**
+
+| Plan | Builds | Needs | Status |
+| --- | --- | --- | --- |
+| Requirements for profiles and batches (no plan file) | REQ-PROF, REQ-BATCH, REQ-CLI-006 and 007 | Core, part 3 | Done (#13) |
+| [Profiles](2026-12-17-profiles.md) | The profile model and store, the CLI's `profile` | Requirements for profiles and batches | Draft |
+| [Batches](2026-12-17-batches.md) | Adding source images, naming, checks, running, the CLI's `run` | Profiles | Draft |
+
+**Part E, later steps (not planned yet).** Each step starts with its
 requirement files, which the owner reviews before its plans are written.
 
 | Plan | Builds | Needs | Status |
 | --- | --- | --- | --- |
 | Rendering prototypes (MVP step 3) | The preview on Windows and Linux; the HDR PNG prototype | MVP scope | Not planned |
-| Profiles and batches (MVP step 4) | REQ-PROF, REQ-BATCH, then their plans | Core, part 3 | Not planned |
-| Main window and preview (MVP step 5) | REQ-PREV, REQ-UI, then their plans | Rendering prototypes; profiles and batches | Not planned |
+| Main window and preview (MVP step 5) | REQ-PREV, REQ-UI, then their plans | Rendering prototypes; Batches | Not planned |
 | Packages (MVP step 6) | REQ-PKG, then its plans; the release build | Main window and preview | Not planned |
 | Release tool (MVP step 7) | REQ-REL-006 to 008 | Packages | Not planned |
 | Exit check (MVP step 8) | The exit criteria on the four installed packages | Release tool | Not planned |
@@ -57,7 +64,8 @@ branch.
    2b and beside part 3: they don't need the core.
 2. Core, part 2b.
 3. Core, part 3.
-4. Profiles and batches.
+4. Profiles, then batches. The rendering prototypes can still run beside
+   them.
 5. Main window and preview, then packages, then the release tool, then the
    exit check.
 
