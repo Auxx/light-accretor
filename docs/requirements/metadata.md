@@ -221,7 +221,12 @@ the finished file as one XMP segment in the base image, replacing any XMP
 segment there. libultrahdr 2.0.2 writes no XMP of its own: the gain map is
 described only by its ISO 21496-1 metadata, so the result's XMP is the kept
 XMP alone, and with **Remove all** a gain map JPEG has no XMP. (Owner
-decision, 2026-12-17: the core writes no `hdrgm` XMP.) `uhdrsave` is always
+decision, 2026-12-17: the core writes no `hdrgm` XMP.) A JPEG segment
+holds at most 65504 bytes of XMP; a JPEG or gain map JPEG result whose kept
+XMP is larger gets no XMP, and the core logs a warning with its size,
+rather than failing the result or cutting the packet. Other formats keep
+it whole. (Owner decision, 2026-12-17; Extended XMP is not written.)
+`uhdrsave` is always
 called with `keep` including `Gainmap`, since it fails otherwise (LV-21).
 
 **Acceptance criteria**
@@ -238,6 +243,9 @@ called with `keep` including `Gainmap`, since it fails otherwise (LV-21).
 - **AC-META-008.4** The XMP of AC-META-008.1 survives on both runners: it is
   written by the core, not by libultrahdr, whose behaviour differs between
   versions (LV-21).
+- **AC-META-008.5** A source whose cleaned XMP is over 64 KB, written with
+  **Keep all**, gives a JPEG and a gain map JPEG without XMP but with their
+  other metadata, and a PNG with the whole packet.
 
 ## Open questions
 

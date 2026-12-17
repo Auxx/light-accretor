@@ -116,11 +116,25 @@ pub fn for_result(
                 if x.get_property(xmp::TIFF, "Orientation").is_some() {
                     x.set_property(xmp::TIFF, "Orientation", "1");
                 }
-                if !x.is_empty() {
-                    meta.xmp = Some(x.serialise());
-                    if !gain_map_jpeg {
-                        meta.keep |= ForeignKeep::Xmp as i32;
+                let packet = (!x.is_empty()).then(|| x.serialise());
+                match packet {
+                    // A JPEG segment can't hold it: the result goes without
+                    // XMP rather than fail or carry a cut packet (REQ-META-008,
+                    // owner decision 2026-12-17).
+                    Some(p) if resolved.format == Format::Jpeg && p.len() > jpeg::MAX_PACKET => {
+                        log::warn!(
+                            "the XMP is dropped: {} bytes, and a JPEG holds {}",
+                            p.len(),
+                            jpeg::MAX_PACKET
+                        );
                     }
+                    Some(p) => {
+                        meta.xmp = Some(p);
+                        if !gain_map_jpeg {
+                            meta.keep |= ForeignKeep::Xmp as i32;
+                        }
+                    }
+                    None => {}
                 }
             }
             // _(My call.)_ A packet that can't be read is dropped, not an

@@ -1622,6 +1622,65 @@ fn ac_meta_008_3_s7_as_a_gain_map_jpeg_has_its_creator_tool_or_no_xmp() {
 }
 
 #[test]
+fn ac_meta_008_5_xmp_over_64_kb_is_dropped_from_jpegs_and_kept_whole_in_a_png() {
+    // S7 with a property that makes its cleaned XMP larger than one JPEG
+    // segment holds, saved as a PNG (which has no such limit).
+    let s7 = open(S7);
+    let mut packet = Xmp::parse(&vips::blob(&s7.image, "xmp-data").unwrap()).unwrap();
+    let label = "x".repeat(70_000);
+    packet.set_property(xmp::XMP, "Label", &label);
+    let big = packet.serialise();
+    assert!(big.len() > 65504, "the packet is over the limit");
+    let mut image = s7.image.copy().unwrap();
+    image.set_blob_copy("xmp-data", &big).unwrap();
+    let dir = temp();
+    let path = dir.path().join("s7-big-xmp.png");
+    image
+        .pngsave_with_opts(
+            path.to_str().unwrap(),
+            VOption::new().set("keep", ForeignKeep::All as i32),
+        )
+        .expect("the fixture is saved");
+    let s = Loaded::new(Source::open(&path).expect("the fixture opens"), Some(dir));
+
+    // A gain map JPEG: no XMP, its other metadata, and its gain map.
+    let (bytes, resolved, size) = s.encode(&out(Format::Jpeg, Metadata::KeepAll, SMALL));
+    assert!(resolved.gain_map, "the result is a gain map JPEG");
+    assert_xmp_segments("the gain map JPEG", &bytes, 0);
+    assert_loads_with_gain_map("the gain map JPEG", &bytes, size);
+    let back = Back::new(bytes, Format::Jpeg);
+    assert!(
+        back.exif().is_some(),
+        "the gain map JPEG keeps its EXIF (DPI)"
+    );
+    assert!(
+        back.colour().0.is_some(),
+        "the gain map JPEG keeps its ICC profile"
+    );
+
+    // An SDR JPEG: the same.
+    let mut sdr = out(Format::Jpeg, Metadata::KeepAll, SMALL);
+    sdr.hdr = Some(HdrHandling::Sdr);
+    let (bytes, resolved, _) = s.encode(&sdr);
+    assert!(!resolved.gain_map, "the result is an SDR JPEG");
+    let back = Back::new(bytes, Format::Jpeg);
+    assert!(back.xmp().is_none(), "the SDR JPEG has no XMP");
+    assert!(back.exif().is_some(), "the SDR JPEG keeps its EXIF (DPI)");
+    assert!(
+        back.colour().0.is_some(),
+        "the SDR JPEG keeps its ICC profile"
+    );
+
+    // A PNG keeps the whole packet.
+    let back = s.result(&out(Format::Png, Metadata::KeepAll, SMALL));
+    let x = back.xmp().expect("the PNG has XMP");
+    assert_eq!(
+        x.get_property(xmp::XMP, "Label").as_deref(),
+        Some(label.as_str())
+    );
+}
+
+#[test]
 fn ac_meta_008_4_the_xmp_is_written_by_the_core_as_the_only_segment_before_mpf() {
     // On libultrahdr 2.0.2 the file has no XMP of its own (LV-21), on 1.4.0 it
     // keeps an attached one: either way the result has exactly one XMP

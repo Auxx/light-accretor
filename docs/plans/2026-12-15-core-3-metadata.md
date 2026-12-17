@@ -288,3 +288,10 @@ both; MVP status for area 4 and step 2 marked done; the report.
   check test 132 s); the release `check` writes 275 results, none failing,
   on Windows (138 s) and Fedora (122 s). The owner's browser check of the
   whole page passed (2026-12-17; MVP exit criteria 2 and 3 from the CLI).
+- XMP over 64 KB (owner decision, 2026-12-17, after the wrap-up): a JPEG or
+  gain map JPEG result whose kept XMP doesn't fit one segment gets none,
+  with a warning, instead of failing (REQ-META-008, new AC-META-008.5; the
+  orchestrator wrote the test, which failed first on the gain map JPEG,
+  and the fix). libvips' `jpegsave` already skips such a packet silently,
+  so plain JPEGs had no XMP before too; now the core decides it and warns.
+  PNG keeps the whole packet.
