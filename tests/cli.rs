@@ -1320,3 +1320,193 @@ fn ac_cli_006_1_a_name_with_spaces_around_it_is_saved_trimmed() {
     );
     assert!(files(&profiles).is_empty());
 }
+
+// ---------------------------------------------------------------- REQ-CLI-007
+
+#[test]
+fn ac_cli_001_help_lists_five_commands() {
+    let run = cli(&["--help"]);
+    assert!(run.status.success());
+    let help = text(&run.stdout);
+    for command in ["inspect", "convert", "check", "profile", "run"] {
+        assert!(
+            help.lines()
+                .any(|l| l.trim_start().starts_with(&format!("{command} "))),
+            "{command}: {help}"
+        );
+    }
+}
+
+const THUMB_AND_FULL: &str = r#"
+[[output]]
+name = "thumb"
+format = "avif"
+fit = "long-edge"
+long-edge = 1000
+
+[[output]]
+name = "full"
+format = "jpeg"
+"#;
+
+const SAME_PNG_NAME: &str = r#"
+[[output]]
+name = "a"
+format = "png"
+pattern = "{name}"
+folder = "out"
+
+[[output]]
+name = "b"
+format = "png"
+pattern = "{name}"
+folder = "out"
+"#;
+
+const RESULTS: [&str; 4] = [
+    "android2-thumb.avif",
+    "android2-full.jpg",
+    "fh-thumb.avif",
+    "fh-full.jpg",
+];
+
+/// A temporary folder with the two samples and a profile "Web" made from
+/// `settings` in `profiles/`.
+fn run_setup(settings: &str) -> tempfile::TempDir {
+    let dir = temp();
+    for sample in ["android2.jpg", "fh.png"] {
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("samples")
+                .join(sample),
+            dir.path().join(sample),
+        )
+        .unwrap();
+    }
+    let file = settings_file(dir.path(), settings);
+    let profiles = dir.path().join("profiles");
+    let saved = profile_cli(&profiles, &["save", "Web", "--settings", &file]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    dir
+}
+
+fn run_cli(dir: &Path, extra: &[&str]) -> Run {
+    let profiles = dir.join("profiles");
+    let a = dir.join("android2.jpg");
+    let b = dir.join("fh.png");
+    let mut args = vec![
+        "run",
+        "--profile",
+        "Web",
+        a.to_str().unwrap(),
+        b.to_str().unwrap(),
+        "--profiles",
+        profiles.to_str().unwrap(),
+    ];
+    args.extend_from_slice(extra);
+    cli(&args)
+}
+
+fn result_bytes(dir: &Path) -> Vec<Vec<u8>> {
+    RESULTS
+        .iter()
+        .map(|n| std::fs::read(dir.join(n)).unwrap_or_default())
+        .collect()
+}
+
+fn summary_line(out: &str) -> &str {
+    out.lines()
+        .find(|l| l.contains(" written, "))
+        .unwrap_or_else(|| panic!("no summary in {out}"))
+}
+
+#[test]
+fn ac_cli_007_1_run_writes_the_results_and_prints_the_summary() {
+    let dir = run_setup(THUMB_AND_FULL);
+    let run = run_cli(dir.path(), &[]);
+    let out = text(&run.stdout);
+    assert_eq!(run.status.code(), Some(0), "{out}{}", text(&run.stderr));
+    for name in RESULTS {
+        assert!(dir.path().join(name).is_file(), "{name} missing: {out}");
+    }
+    let lines: Vec<&str> = out.lines().filter(|l| l.starts_with('[')).collect();
+    assert_eq!(lines.len(), 4, "{out}");
+    assert!(lines[0].starts_with("[1/4]"), "{}", lines[0]);
+    assert!(lines[0].contains("image 1 of 2"), "{}", lines[0]);
+    assert!(lines[3].contains("image 2 of 2"), "{}", lines[3]);
+    for (line, name) in lines.iter().zip(RESULTS) {
+        assert!(line.contains(name), "{line}");
+    }
+    assert!(
+        summary_line(&out).starts_with("4 written, 0 skipped, 0 failed, 0 not run"),
+        "{out}"
+    );
+}
+
+#[test]
+fn ac_cli_007_2_existing_results_cancel_skip_or_overwrite() {
+    let dir = run_setup(THUMB_AND_FULL);
+    assert_eq!(run_cli(dir.path(), &[]).status.code(), Some(0));
+    let before = result_bytes(dir.path());
+
+    // No --existing: lists them, exits with 1, changes nothing.
+    let run = run_cli(dir.path(), &[]);
+    assert_eq!(run.status.code(), Some(1));
+    let err = text(&run.stderr);
+    for name in RESULTS {
+        assert!(err.contains(name), "{name} not listed: {err}");
+    }
+    assert!(!text(&run.stdout).contains(" written, "));
+    assert_eq!(result_bytes(dir.path()), before);
+
+    let run = run_cli(dir.path(), &["--existing", "skip"]);
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    assert!(
+        summary_line(&text(&run.stdout)).starts_with("0 written, 4 skipped, 0 failed, 0 not run"),
+        "{}",
+        text(&run.stdout)
+    );
+    assert_eq!(result_bytes(dir.path()), before);
+
+    let run = run_cli(dir.path(), &["--existing", "overwrite"]);
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    assert!(
+        summary_line(&text(&run.stdout)).starts_with("4 written, 0 skipped, 0 failed, 0 not run"),
+        "{}",
+        text(&run.stdout)
+    );
+}
+
+#[test]
+fn ac_cli_007_3_a_collision_stops_the_run_and_writes_nothing() {
+    let dir = run_setup(SAME_PNG_NAME);
+    let fh = dir.path().join("fh.png");
+    let profiles = dir.path().join("profiles");
+    let before = files(dir.path());
+    let run = cli(&[
+        "run",
+        "--profile",
+        "Web",
+        fh.to_str().unwrap(),
+        "--profiles",
+        profiles.to_str().unwrap(),
+    ]);
+    assert_eq!(run.status.code(), Some(1));
+    let err = text(&run.stderr);
+    assert!(err.contains("collision"), "{err}");
+    // The path, and each source image with the output that would write it.
+    assert!(
+        err.contains(&format!(
+            "{}",
+            dir.path().join("out").join("fh.png").display()
+        )),
+        "{err}"
+    );
+    assert!(
+        err.contains("fh.png (a)") && err.contains("fh.png (b)"),
+        "{err}"
+    );
+    assert!(!text(&run.stdout).contains(" written, "));
+    assert_eq!(files(dir.path()), before);
+    assert!(!dir.path().join("out").exists());
+}
