@@ -667,6 +667,31 @@ impl Output {
     }
 }
 
+/// Every key an output can set, as `Output::build` knows them (REQ-CLI-002).
+pub const KEYS: &[&str] = &[
+    "name",
+    "format",
+    "pattern",
+    "folder",
+    "primaries",
+    "srgb-profile",
+    "background",
+    "quality",
+    "lossless",
+    "bit-depth",
+    "effort",
+    "fit",
+    "width",
+    "height",
+    "long-edge",
+    "percent",
+    "anchor",
+    "metadata",
+    "dpi",
+    "hdr",
+    "knee",
+];
+
 /// The outputs of a settings file (TOML, one `[[output]]` table per
 /// output) and `--set` options, which apply to every output and win over
 /// the file (REQ-CLI-002). Without a file, the options describe one output
