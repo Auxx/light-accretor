@@ -49,9 +49,17 @@ pub fn dispatch(commands: &[Command], ctx: &Ctx, args: &[String]) -> u8 {
     let Some((name, rest)) = args.split_first() else {
         return usage_error(commands, "no command given");
     };
+    if is_help(name) {
+        println!("{}", render_help(commands));
+        return 0;
+    }
     let Some(command) = commands.iter().find(|c| c.name == name) else {
         return usage_error(commands, &format!("unknown command `{name}`"));
     };
+    if rest.iter().any(|a| is_help(a)) {
+        println!("{}", command.usage);
+        return 0;
+    }
     match (command.run)(ctx, rest) {
         Ok(Outcome::Passed) => 0,
         Ok(Outcome::Failed) => 1,
@@ -61,6 +69,22 @@ pub fn dispatch(commands: &[Command], ctx: &Ctx, args: &[String]) -> u8 {
             2
         }
     }
+}
+
+fn is_help(arg: &str) -> bool {
+    arg == "--help" || arg == "-h"
+}
+
+/// The text of `cargo xtask --help`: every command with its one-line summary
+/// (AC-DEV-001.1).
+pub fn render_help(commands: &[Command]) -> String {
+    let width = commands.iter().map(|c| c.name.len()).max().unwrap_or(0);
+    let mut out = String::from("usage: cargo xtask <command> [options]\n\ncommands:\n");
+    for c in commands {
+        out.push_str(&format!("  {:width$}  {}\n", c.name, c.summary));
+    }
+    out.push_str("\nRun `cargo xtask <command> --help` for a command's arguments.");
+    out
 }
 
 /// Prints the message and the list of commands, and returns exit code 2.
@@ -74,6 +98,56 @@ fn usage_error(commands: &[Command], message: &str) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fake(name: &'static str, run: fn(&Ctx, &[String]) -> Result<Outcome, Usage>) -> Command {
+        Command {
+            name,
+            summary: "does a thing",
+            usage: "usage: cargo xtask fake",
+            run,
+        }
+    }
+
+    #[test]
+    fn ac_dev_001_2_the_exit_code_follows_the_outcome() {
+        let commands = [
+            fake("ok", |_, _| Ok(Outcome::Passed)),
+            fake("bad", |_, _| Ok(Outcome::Failed)),
+            fake("wrong", |_, _| Err(Usage("nope".into()))),
+        ];
+        let ctx = Ctx {
+            root: PathBuf::new(),
+        };
+        let code = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+            dispatch(&commands, &ctx, &args)
+        };
+        assert_eq!(code(&["ok"]), 0);
+        assert_eq!(code(&["bad"]), 1);
+        assert_eq!(code(&["wrong"]), 2);
+        assert_eq!(code(&["unknown"]), 2);
+        assert_eq!(code(&[]), 2);
+    }
+
+    #[test]
+    fn ac_dev_001_1_help_lists_every_command_with_its_summary() {
+        let commands = [
+            fake("ok", |_, _| Ok(Outcome::Passed)),
+            fake("bad", |_, _| Ok(Outcome::Failed)),
+        ];
+        let text = render_help(&commands);
+        assert!(text.contains("  ok   does a thing"), "{text}");
+        assert!(text.contains("  bad  does a thing"), "{text}");
+        let ctx = Ctx {
+            root: PathBuf::new(),
+        };
+        assert_eq!(dispatch(&commands, &ctx, &["--help".to_string()]), 0);
+        // `--help` after a command doesn't run it.
+        assert_eq!(
+            dispatch(&commands, &ctx, &["bad".to_string(), "--help".to_string()]),
+            0
+        );
+    }
 
     #[test]
     fn ac_dev_001_3_a_change_names_the_file_and_line_before_and_after() {
