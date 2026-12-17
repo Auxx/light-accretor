@@ -31,9 +31,9 @@ Every task goes **red, then green**:
    the test file the plan names.
 2. **Check red.** The new tests fail **for the right reason**: on an
    assertion or on a stub's `todo!()`, not on a compile error, a missing
-   sample or a panic somewhere unrelated. The implementer runs them and
-   keeps the failure line of each test (the `panicked at` line and its
-   message) for its report. The orchestrator reads the tests against the
+   sample or a panic somewhere unrelated. The implementer runs them with
+   `cargo xtask test --red` (REQ-DEV-003), which prints each test's kind of
+   failure and its `panicked at` line, and keeps that output for its report. The orchestrator reads the tests against the
    criteria (is every criterion proved, and would the test fail if the
    behaviour were wrong?) and the failure lines against the tests.
    - **With a checkpoint**, the implementer stops here and reports, and
@@ -92,8 +92,10 @@ those tasks touch. It doesn't reread this guideline's neighbours
 requirements file.
 
 Commands print only what the orchestrator acts on: the `test result`
-lines and the failures, the last line of Clippy, `git diff --stat`. A
-long output goes to a file in the scratchpad, and the orchestrator reads
+lines and the failures, the last line of Clippy, `git diff --stat`. The
+commands of `cargo xtask` (REQ-DEV, the `xtask` skill) print that much
+already: `test` and `test --full` a summary, with the whole output in a log
+under `target/xtask/logs/`. Another long output goes to a file in the scratchpad, and the orchestrator reads
 the part it needs. A command that can take more than two minutes (the full
 suite, Clippy for the workspace, a release `check`) runs in the foreground
 with the shell tool's longest timeout (600000 ms). Otherwise the tool
@@ -106,9 +108,10 @@ The first session of a plan:
 
 - Make the branch from `master`, named after the plan's slug. Its first
   commit sets the plan's status, and its roadmap row, to **In progress**
-  (tasks 0 of _m_) ([plans.md](plans.md#status)).
-- Run the full checks once, so that failures that were already there aren't
-  blamed on the plan.
+  (tasks 0 of _m_) ([plans.md](plans.md#status)), with
+  `cargo xtask plan status <plan> in-progress --tasks 0 --write`.
+- Run the full checks once (`cargo xtask test --full`), so that failures
+  that were already there aren't blamed on the plan.
 - Make the shared changes the plan gives to no task (module lists,
   `Cargo.toml`), and commit them.
 
@@ -136,11 +139,13 @@ the first wave they don't record as finished.
       than to explain, the orchestrator finishes the task itself, or hands
       it again to a stronger model. The report says so.
 5. **Close the wave**, once all its tasks are accepted:
-    - Run the full checks once (`cargo fmt --check`, Clippy for the
-      workspace, `cargo test --workspace`). Implementers don't run them;
-      a failure here goes back to the task that caused it.
+    - Run the full checks once (`cargo xtask test --full`: `cargo fmt
+      --check`, Clippy for the workspace, `cargo test --workspace`).
+      Implementers don't run them; a failure here goes back to the task
+      that caused it.
     - In one commit: count the wave's tasks in the plan's and the
-      roadmap's **In progress** (tasks _n_ of _m_), and write the plan's
+      roadmap's **In progress** (tasks _n_ of _m_, with
+      `cargo xtask plan status`), and write the plan's
       notes for the next session, the wave's end included.
     - Tell the owner the wave is done, and that the next one starts in a
       fresh session.
@@ -150,15 +155,17 @@ the first wave they don't record as finished.
 The wrap-up is a session of its own when the last wave's session is
 already long.
 
-
-- `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
-  and `cargo test --workspace` on Windows; on Fedora (WSL) too when the
-  plan says so.
+- The full checks on Windows (`cargo xtask test --full`); on Fedora (WSL)
+  too when the plan says so (`cargo xtask fedora --full`, after a commit:
+  it runs at the branch's `HEAD`).
+- `cargo xtask plan check <plan>`: every criterion has a test or is
+  checked another way; `cargo xtask doc-ids` finds no error.
 - The plan's **Checked another way**: measurements recorded in its notes;
   the owner's checks listed in the report.
 - The MVP's implementation status, the plan's notes, and
-  its status and roadmap row set to **Done** with the pull request's number,
-  in the same pull request. If the work changed what later plans need
+  its status and roadmap row set to **Done** with the pull request's number
+  (`cargo xtask plan status <plan> done --pr <n> --write`), in the same
+  pull request. If the work changed what later plans need
   (a criterion moved, a new dependency between plans), the roadmap says so
   too.
 - The [report](#report). The pull request only when the owner asks.
@@ -179,9 +186,9 @@ orchestrator knows:
   use.
 - **Boundaries:** the files it may change; what it must not do (change the
   spec, the plan or other files, add a dependency).
-- **Commands:** how to run its focused tests (`cargo test --test hdr ac_hdr_003`)
-  and its test file, and the environment it needs
-  ([Parallel tasks](#parallel-tasks)). Not the full suite: that runs once
+- **Commands:** how to run its focused tests
+  (`cargo xtask test --test hdr ac_hdr_003`, and `--red` for the red
+  check) and its test file. Not the full suite: that runs once
   per wave ([The loop](#2-for-each-wave)).
 - **Checkpoint:** whether to stop after red and report ([TDD](#tdd)).
   Without one, the implementer goes on to green and reports once.
@@ -210,13 +217,15 @@ checks:
 
 ## Parallel tasks
 
-A task that runs beside others gets its own worktree (the Agent tool's
-`isolation: "worktree"`). In this repository that means:
+A task that runs beside others gets its own worktree. The Agent tool's
+`isolation: "worktree"` makes it from `master`, not from the plan's branch,
+so the orchestrator makes it instead
+(`git worktree add .claude/worktrees/task-<n> -b <branch>-task-<n> <branch>`)
+and names the folder in the brief. In this repository that means:
 
-- **libvips:** the worktree has no `third_party/libvips/`. The brief sets
-  `LIBVIPS_DIR` to the main checkout's
-  `third_party/libvips/windows-x86_64` (or `linux-x86_64`), and on Windows
-  puts its `bin` folder on `PATH`.
+- **libvips:** the worktree has no `third_party/libvips/`.
+  `cargo xtask test` uses the main checkout's, so the brief needs no
+  environment for it.
 - **Build time:** each worktree has its own `target/` and builds the crate
   and its dependencies from scratch, which takes minutes. Sharing a target
   folder doesn't help, because cargo builds one at a time in it.

@@ -1,0 +1,35 @@
+   Compiling light-accretor v0.1.0 (C:\dev\light-accretor\.claude\worktrees\task-1)
+    Finished `test` profile [optimized + debuginfo] target(s) in 1.57s
+     Running tests\scratch.rs (target\debug\build\light-accretor/6d559186c36c0bf3\out\scratch-6d559186c36c0bf3.exe)
+
+running 3 tests
+test scratch_ignored ... ignored
+test scratch_ok2 ... ok
+test scratch_ok ... ok
+
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests\sizing.rs (target\debug\build\light-accretor/7ba35f1cba2c7d27\out\sizing-7ba35f1cba2c7d27.exe)
+
+running 18 tests
+test ac_size_002_3_never_enlarges_a_fill ... ok
+test ac_size_001_2_bad_fits_are_errors_and_write_nothing ... ok
+test ac_size_005_1_transparent_colour_doesnt_bleed ... ok
+test ac_size_004_1_highlights_survive_without_rings ... ok
+test ac_size_004_4_resizing_pq_values_would_lose_brightness ... ok
+test ac_size_002_1_result_sizes ... ok
+test ac_size_004_2_fine_detail_keeps_its_brightness ... ok
+test ac_size_005_2_s14_keeps_its_alpha_shape ... ok
+test ac_size_003_1_horizontal_anchors ... ok
+test ac_size_003_2_vertical_anchors ... ok
+test ac_size_003_3_the_uncropped_side_doesnt_matter ... ok
+test ac_size_006_1_gain_map_jpegs_are_resized_with_their_gain_maps ... ok
+test ac_size_004_3_s7_keeps_its_highlights ... ok
+test ac_size_006_4_other_results_of_a_gain_map_jpeg_resize_its_rendition_with_mitchell ... ok
+test ac_size_006_3_a_filled_gain_map_jpeg_is_cropped_with_its_gain_map ... ok
+test ac_size_006_2_the_hdr_rendition_of_a_resized_gain_map_jpeg_matches_the_sources_resized ... ok
+test ac_size_001_1_no_fit_keeps_the_size ... ok
+test ac_size_002_2_no_resampling_at_scale_1 ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.04s
+

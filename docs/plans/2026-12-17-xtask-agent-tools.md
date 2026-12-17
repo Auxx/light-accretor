@@ -1,6 +1,6 @@
 # Developer tools in xtask
 
-> Status: **Approved** (owner, 2026-12-17)
+> Status: **Done** (#12)
 > Roadmap: none; tooling outside the [MVP](2026-12-16-mvp-roadmap.md),
 > which can run beside its next steps. Starts when the pull request with
 > this plan is merged.
@@ -190,3 +190,157 @@ that `--kill` stops only the first, then stop the others themselves.
 - Full checks on Windows and Fedora, both through the new commands.
 
 ## Notes
+
+### Wave 1 (2026-12-17): Tasks 1, 4 and 6 done
+
+- **Start.** The alias builds in `target/xtask`. `cli.rs` has the types of
+  **Interfaces** and `dispatch` (no command or an unknown one: exit 2 with
+  the list of names). `main.rs` dispatches through `commands()`, with
+  `check-version` and `check-pins` in it. _(My call.)_ Each module's
+  `command()` returns a real `Command` with a stub `run`, not `todo!()`, so
+  that `check-version` (CI) keeps working. `summary` has no `command()`.
+  `#![allow(dead_code)]` is set crate-wide in `main.rs` until the wrap-up.
+- **Baseline.** Before the plan, `ac_fmt_008_6_lower_effort_is_larger_and_faster`
+  failed once on a timing assertion under a parallel load; it passed when
+  wave 1 closed. It is flaky, and not this plan's.
+- **Worktrees.** The Agent tool's `isolation: "worktree"` made its worktrees
+  from `master`, not from this branch. The orchestrator made them instead
+  (`git worktree add .claude/worktrees/task-<n> -b xtask-task-<n> xtask-agent-tools`)
+  and told each implementer its folder.
+- **Task 1** (`summary.rs`). `parse` → `Summary` with `binaries`,
+  `failures` (`Failure { binary, test, location, message, … }` and
+  `kind()`), `compile_error` and the totals. `render`/`render_red` return
+  `(String, Outcome)`; `print`/`print_red` write them to stdout. A binary's
+  name is the test target's (`sizing`, `hdr`) or `unittests src/lib.rs`.
+  Binaries with no test that ran are left out. A compile error is
+  recognised by `error: could not compile`. A failure without a panic
+  counts as `other`. Ten fixtures from Windows in
+  `xtask/tests/fixtures/cargo/`; the 300-test one has 292 tests. One test
+  changed after red: it asserted that the summary doesn't contain "sizing",
+  which the failing panic's location `src\sizing.rs` contains; it now
+  asserts that no `sizing:` line appears (accepted).
+- **Task 4** (`ids.rs`). `check(root) -> Vec<String>`, as well as `defined` and
+  `tests`. Fixture texts write `~` for `-` and `^` for a space (`fx()`), so
+  that made-up IDs aren't citations when the real repository is checked;
+  Task 5's fixtures can do the same. _(My call.)_ `.claude/worktrees/` is
+  not read. `A-x.y` is defined in any `docs/architecture/*.md` except
+  `decisions.md` and `non-functional.md`. 005.6: no finding on the
+  repository.
+- **Task 6** (`procs.rs`). `sysinfo = "=0.40.5"` (2026-11-30; default
+  features off, `system`); it reads another process's environment and
+  working folder on Windows, for children of Git Bash and of PowerShell.
+  An empty environment counts as unreadable; zombies count as exited. The
+  live tests start the test binary again as a sleeper
+  (`XTASK_PROCS_TEST_SLEEPER=1`, `procs::tests::sleeper_entry`). Checked by
+  hand on Windows, with a real `python` sleeper started from an agent's shell
+  and another without `CLAUDE_PID`: listed, and `--kill` stopped only the
+  first; `--kill` without `CLAUDE_PID` is refused with exit 1.
+- **Checks.** `cargo fmt --check`, Clippy for the workspace and `cargo test
+  --workspace` pass on Windows; `cargo test -p xtask` (57 tests) and its
+  Clippy pass on Fedora.
+- **Next: wave 2** (Tasks 2 and 5), in a fresh session. Task 2 uses
+  `summary::render`/`render_red` and fills the help of `cli.rs`
+  (`print_change` is still `todo!()`); Task 5 uses `ids::defined` and
+  `ids::tests`.
+
+### Wave 2 (2026-12-17): Tasks 2 and 5 done
+
+- **Start.** The orchestrator wrote `cli::print_change` and
+  `render_change` (`file:line:`, then `  - before` and `  + after`), because
+  Task 5 needed them and Task 2 owned `cli.rs`. Worktrees were made from
+  the branch by hand, as in wave 1.
+- **Task 2** (`test.rs`, `cli.rs`, `tests/cli.rs`). `dispatch` handles
+  `--help`/`-h` (`render_help`). `test.rs`: `parse_args`,
+  `cargo_test_args` (filters go after `--`), the pure
+  `libvips_env(root, common_dir, windows, PATH)`, `run_cargo` (one
+  `std::io::pipe()` for stdout and stderr, teed to the log) and
+  `run_tests`, which the scratch-crate tests call without libvips.
+  `fmt_files` and `clippy_diagnostics` parse the `--full` steps. Task 2
+  also wrote `fedora::command()`'s summary and usage. _(My calls.)_ The log's
+  name is in UTC (`std` has no time zone). `--red` adds `--no-fail-fast`.
+  `--full` writes one log with `==== step ====` headers. A failing test step
+  prints `render`'s text, with its own `log:` line. When cargo fails with no
+  failure in the summary, the output starts with `cargo failed:` and its
+  last 10 lines. Tests changed after red: the help padding, the path
+  separators in two tests, and the scratch binary's name
+  (`unittests src/lib.rs`). All were wrong fixtures, and the changes were
+  accepted. `cargo xtask test --test sizing` prints the summary in the main
+  checkout and in a worktree.
+- **Task 5** (`plan.rs`). `plan status` and `plan check`, as REQ-DEV-006
+  says. _(My calls, accepted at red.)_ A roadmap is `docs/plans/*-roadmap.md`.
+  Its row is a table row with a link to the plan, and its status cell is the
+  cell under `Status`; an Approved cell has no date. A plan is named by path
+  or by its bare file name. A short ID has 3 digits before the dot. A
+  Covers entry is its bullet line plus the indented lines after it, and its
+  errors are reported at its first line. `check` prints the criteria, then
+  the errors, then `N criteria, M with no test, K errors`. `plan status`
+  leaves out lines that wouldn't change. One test changed after red: a
+  fixture's `#9` equalled the roadmap's, and it became `#12` (accepted). On
+  core 2b, `plan check` finds 18 criteria, all with tests. On this plan it
+  finds 37 criteria, and only AC-DEV-004.5 has no test (Task 3).
+- **Checks.** `cargo xtask test --full` passes (fmt, Clippy, the workspace
+  tests in 220 s). This plan's status was set with `cargo xtask plan status`.
+- **Next: wave 3** (Task 3, `fedora.rs`), then the wrap-up. Task 3 can run
+  its tests on Windows through `cargo xtask test`, and calls `cargo xtask
+  test` in Fedora; `fedora::command()`'s strings are already filled.
+
+### Wave 3 (2026-12-17): Task 3 done
+
+- **Task 3** (`fedora.rs`). The pure functions `wsl_path`, `quote`,
+  `script`, `windows_warning`, `outcome_of` and `check_platform`. The run
+  is one `wsl -d <distro> --exec bash -c <script>` call. The script refuses
+  a dirty Fedora checkout, and refuses a branch that isn't an ancestor of
+  the fetched commit, before it switches or merges. `test::parse_args` is
+  now `pub(crate)`, so a wrong command line is exit 2 on Windows too.
+  _(My calls.)_ The script's exit codes are 3 (Fedora checkout dirty), 4
+  (can't fast-forward) and 5 (`cd` or fetch failed, or `FETCH_HEAD` isn't
+  the Windows `HEAD`). Otherwise the code is `cargo xtask test`'s own,
+  through `exec`. A missing branch is created from `FETCH_HEAD`. The
+  Windows path is `ctx.root`'s, so a worktree is fetched from. No test
+  changed after red.
+- **A real run** of `cargo xtask fedora --test sizing` fast-forwarded the
+  Fedora checkout from c04e87b to 81db61d, warned about the uncommitted
+  changes on Windows (004.3), printed the commit and the summary (18
+  passed), and exited with 0. That covers 004.1, 004.3 and 004.4; 004.2
+  (a dirty Fedora checkout) is still to be checked for real.
+- **Checks.** `cargo xtask test --full` passes (tests in 215 s);
+  `plan check` on this plan finds 37 criteria, every one with a test or
+  checked another way; `doc-ids` finds no error.
+- **Next: the wrap-up**, in a fresh session. The real 004.2 run, 002.5's
+  `--full` without a rebuild afterwards, 007.1 run by the owner, the skill,
+  the line in `implementer.md`, `implementation.md`'s commands, the full
+  checks on Fedora through `cargo xtask fedora --full`, and removing
+  `#![allow(dead_code)]` from `main.rs`.
+
+### Wrap-up (2026-12-17)
+
+- **Dead code.** `#![allow(dead_code)]` is gone from `main.rs`. It hid
+  `summary::print` and `print_red`, which nothing calls (`test.rs` uses
+  `render`/`render_red`); they were removed, so **Interfaces** is out of
+  date on that point.
+- **Help.** `cargo xtask test --help` lost its indentation: the usage text
+  ended its lines with `\`, which strips the next line's leading spaces. It
+  is now a plain multi-line literal, and the skill says so for new commands.
+- **A test changed on Fedora.** `ac_dev_002_5_on_windows_path_starts_with_the_libvips_bin_folder`
+  failed under Linux: its old `PATH` entry `C:\old` contains `:`, Linux's
+  separator. The code is right (it runs only on Windows); the entry is now
+  `old`, and the test still fails if the old `PATH` is dropped.
+- **Documents.** The skill `.claude/skills/xtask/SKILL.md`; the
+  implementer runs `cargo xtask test`, `test --red` and `procs --kill`;
+  `implementation.md` names the xtask commands for the full checks, red,
+  plan status, Fedora and the wrap-up, and says that worktrees need no
+  libvips environment. _(My call.)_ It also says that the orchestrator makes
+  the worktrees from the plan's branch, as waves 1 and 2 did, because the
+  Agent tool's `isolation: "worktree"` makes them from `master`.
+- **Checked another way.** 004.2: with a change to a tracked file in the
+  Fedora checkout, `cargo xtask fedora --test sizing` printed "the Fedora
+  checkout has uncommitted changes; left as it is", exited with 1 and left
+  `HEAD` where it was (the change was undone afterwards); the
+  fast-forward refusal is covered by the script's tests only. 002.5: after
+  `cargo xtask test --full` in the main checkout, `cargo test --workspace
+  --no-run` rebuilt nothing (0.15 s). 007.1: the agent's run is in wave 1;
+  the owner ran `cargo xtask procs`, which worked as expected.
+- **Checks.** `cargo xtask test --full` passes on Windows (tests in 219 s)
+  and `cargo xtask fedora --full` on Fedora (191 s). `doc-ids` finds no
+  error (005.6); `plan check` on this plan: 37 criteria, 0 with no test.
+- **Done** in #12; the status was set with `cargo xtask plan status`.

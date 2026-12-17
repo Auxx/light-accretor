@@ -1,0 +1,54 @@
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.09s
+     Running tests\scratch.rs (target\debug\build\light-accretor/6d559186c36c0bf3\out\scratch-6d559186c36c0bf3.exe)
+
+running 7 tests
+test scratch_ignored ... ignored
+test scratch_ok ... ok
+test scratch_ok2 ... ok
+test scratch_assertion ... FAILED
+test scratch_other ... FAILED
+test scratch_src_panic ... FAILED
+test scratch_todo ... FAILED
+
+failures:
+
+---- scratch_assertion stdout ----
+
+thread 'scratch_assertion' (12672) panicked at tests\scratch.rs:15:5:
+assertion `left == right` failed: scratch sum is wrong
+line two
+line three
+line four
+line five
+line six
+line seven
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- scratch_other stdout ----
+
+thread 'scratch_other' (16076) panicked at tests\scratch.rs:31:14:
+index out of bounds: the len is 0 but the index is 3
+
+---- scratch_src_panic stdout ----
+
+thread 'scratch_src_panic' (45032) panicked at src\sizing.rs:266:9:
+scratch boom in src
+second line
+
+---- scratch_todo stdout ----
+
+thread 'scratch_todo' (28268) panicked at tests\scratch.rs:20:5:
+not yet implemented
+
+
+failures:
+    scratch_assertion
+    scratch_other
+    scratch_src_panic
+    scratch_todo
+
+test result: FAILED. 2 passed; 4 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test scratch`
