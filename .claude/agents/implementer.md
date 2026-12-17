@@ -47,6 +47,15 @@ Tests come first, in two phases:
   -- -D warnings` clean for it.
 - Run the focused tests while you work. The full test suite takes minutes
   and runs once, at the end of green, only if the brief asks for it.
+- Leave nothing running when you report. Run commands in the foreground and
+  read their output; when one must run in the background (the full suite,
+  a release `check`), wait for its own completion notice rather than
+  polling. Never write a wait loop (`until …; do sleep …; done`, `while`
+  with `sleep`, `pgrep` polling): a loop whose condition is never met runs
+  for ever and holds back your report. If you must wait for a file or a
+  condition, give it a timeout (`timeout 600 …`) and say in your report
+  when it ran out. Before reporting, stop every process you started (`cargo`,
+  `python`, the CLI, shells) and check that none is left.
 
 ## Report
 
