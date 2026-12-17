@@ -1188,3 +1188,100 @@ fn ac_cli_005_2_a_wrong_metadata_expectation_fails() {
         "{report}"
     );
 }
+
+// ---------------------------------------------------------------- REQ-CLI-006
+
+fn profile_cli(folder: &Path, args: &[&str]) -> Run {
+    let folder = folder.to_str().expect("a UTF-8 path");
+    let mut all = vec!["profile"];
+    all.extend_from_slice(args);
+    all.extend_from_slice(&["--profiles", folder]);
+    cli(&all)
+}
+
+fn settings_file(dir: &Path, text: &str) -> String {
+    let path = dir.join("settings.toml");
+    std::fs::write(&path, text).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn ac_cli_006_help_lists_profile() {
+    let run = cli(&["--help"]);
+    assert!(run.status.success());
+    // The command's own line in the list of commands, not the word in
+    // another command's description.
+    assert!(
+        text(&run.stdout)
+            .lines()
+            .any(|l| l.trim_start().starts_with("profile ")),
+        "{}",
+        text(&run.stdout)
+    );
+}
+
+#[test]
+fn ac_cli_006_1_save_then_show_keeps_only_the_keys_the_file_sets() {
+    let dir = temp();
+    let profiles = dir.path().join("profiles");
+    let file = settings_file(dir.path(), EXAMPLE);
+    let run = profile_cli(&profiles, &["save", "Blog", "--settings", &file]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let run = profile_cli(&profiles, &["show", "blog"]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let shown: toml::Table = text(&run.stdout).parse().expect("TOML");
+    assert_eq!(shown["name"].as_str(), Some("Blog"));
+    let outputs = shown["output"].as_array().unwrap();
+    assert_eq!(outputs.len(), 2);
+    let keys = |i: usize| -> Vec<String> {
+        let mut k: Vec<String> = outputs[i].as_table().unwrap().keys().cloned().collect();
+        k.sort();
+        k
+    };
+    assert_eq!(outputs[0]["name"].as_str(), Some("thumb"));
+    assert_eq!(keys(0), ["fit", "format", "long-edge", "name"]);
+    assert_eq!(outputs[0]["long-edge"].as_integer(), Some(1024));
+    assert_eq!(outputs[1]["name"].as_str(), Some("print"));
+    assert_eq!(keys(1), ["dpi", "format", "hdr", "metadata", "name"]);
+}
+
+#[test]
+fn ac_cli_006_2_duplicate_list_and_delete() {
+    let dir = temp();
+    let profiles = dir.path().join("profiles");
+    let file = settings_file(dir.path(), EXAMPLE);
+    assert!(
+        profile_cli(&profiles, &["save", "Blog", "--settings", &file])
+            .status
+            .success()
+    );
+    let run = profile_cli(&profiles, &["duplicate", "Blog"]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let run = profile_cli(&profiles, &["list"]);
+    assert!(run.status.success());
+    let names: Vec<String> = text(&run.stdout)
+        .lines()
+        .filter(|l| !l.starts_with(' '))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(names, ["Blog", "Blog copy"]);
+    let run = profile_cli(&profiles, &["delete", "Blog copy"]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let run = profile_cli(&profiles, &["list"]);
+    let list = text(&run.stdout);
+    assert!(list.starts_with("Blog\n  thumb\n  print\n"), "{list}");
+    assert!(!list.contains("copy"), "{list}");
+}
+
+#[test]
+fn ac_cli_006_3_an_invalid_output_name_exits_with_2_and_creates_nothing() {
+    let dir = temp();
+    let profiles = dir.path().join("profiles");
+    let file = settings_file(
+        dir.path(),
+        "[[output]]\nname = \"a/b\"\nformat = \"jpeg\"\n",
+    );
+    let run = profile_cli(&profiles, &["save", "Blog", "--settings", &file]);
+    assert_eq!(run.status.code(), Some(2), "{}", text(&run.stderr));
+    assert!(files(&profiles).is_empty());
+}

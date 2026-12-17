@@ -697,50 +697,59 @@ pub const KEYS: &[&str] = &[
 /// the file (REQ-CLI-002). Without a file, the options describe one output
 /// named `out`.
 pub fn parse_outputs(file: Option<&str>, set: &[(String, String)]) -> Result<Vec<Output>> {
-    let err = |message: String| Error::setting("settings file", "-", message);
-    let mut tables: Vec<(String, Vec<(String, String)>)> = Vec::new();
-    match file {
-        Some(text) => {
-            let doc: toml::Table = toml::from_str(text).map_err(|e| err(e.to_string()))?;
-            if let Some(key) = doc.keys().find(|k| *k != "output") {
-                return Err(err(format!(
-                    "unknown table or key {key:?}; expected [[output]]"
-                )));
-            }
-            let Some(toml::Value::Array(list)) = doc.get("output") else {
-                return Err(err("no [[output]] tables".into()));
-            };
-            for (i, item) in list.iter().enumerate() {
-                let table = item
-                    .as_table()
-                    .ok_or_else(|| err(format!("output {} isn't a table", i + 1)))?;
-                let mut pairs = Vec::new();
-                for (k, v) in table {
-                    let v = match v {
-                        toml::Value::String(s) => s.clone(),
-                        toml::Value::Integer(n) => n.to_string(),
-                        toml::Value::Float(f) => f.to_string(),
-                        toml::Value::Boolean(b) => b.to_string(),
-                        other => return Err(err(format!("{k} = {other}: not a plain value"))),
-                    };
-                    pairs.push((k.clone(), v));
-                }
-                let name = pairs
-                    .iter()
-                    .find(|(k, _)| k == "name")
-                    .map(|(_, v)| v.clone())
-                    .unwrap_or_else(|| format!("output{}", i + 1));
-                tables.push((name, pairs));
-            }
-        }
-        None => tables.push(("out".into(), Vec::new())),
-    }
+    let tables = match file {
+        Some(text) => parse_output_pairs(text)?,
+        None => vec![("out".to_string(), Vec::new())],
+    };
     let mut outputs = Vec::new();
     for (name, mut pairs) in tables {
         pairs.extend(set.iter().cloned());
         outputs.push(Output::from_pairs(&name, &pairs)?);
     }
     Ok(outputs)
+}
+
+/// An output's name and its key-value pairs, as a settings file gives them.
+pub type OutputPairs = (String, Vec<(String, String)>);
+
+/// The `[[output]]` tables of a settings file as the file gives them: each
+/// output's name (`output<n>` without one) and its pairs, `name` included
+/// (REQ-CLI-002, REQ-CLI-006).
+pub fn parse_output_pairs(text: &str) -> Result<Vec<OutputPairs>> {
+    let err = |message: String| Error::setting("settings file", "-", message);
+    let mut tables = Vec::new();
+    let doc: toml::Table = toml::from_str(text).map_err(|e| err(e.to_string()))?;
+    if let Some(key) = doc.keys().find(|k| *k != "output") {
+        return Err(err(format!(
+            "unknown table or key {key:?}; expected [[output]]"
+        )));
+    }
+    let Some(toml::Value::Array(list)) = doc.get("output") else {
+        return Err(err("no [[output]] tables".into()));
+    };
+    for (i, item) in list.iter().enumerate() {
+        let table = item
+            .as_table()
+            .ok_or_else(|| err(format!("output {} isn't a table", i + 1)))?;
+        let mut pairs = Vec::new();
+        for (k, v) in table {
+            let v = match v {
+                toml::Value::String(s) => s.clone(),
+                toml::Value::Integer(n) => n.to_string(),
+                toml::Value::Float(f) => f.to_string(),
+                toml::Value::Boolean(b) => b.to_string(),
+                other => return Err(err(format!("{k} = {other}: not a plain value"))),
+            };
+            pairs.push((k.clone(), v));
+        }
+        let name = pairs
+            .iter()
+            .find(|(k, _)| k == "name")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| format!("output{}", i + 1));
+        tables.push((name, pairs));
+    }
+    Ok(tables)
 }
 
 /// REQ-PROF-002's output name rules; `Err` names the rule.

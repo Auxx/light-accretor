@@ -284,7 +284,7 @@ impl Store {
     /// Writes a profile's file, creating the folder first (REQ-PROF-004).
     fn save(&self, id: &str, profile: &Profile) -> Result<()> {
         std::fs::create_dir_all(&self.folder).map_err(|e| io_error(&self.folder, e))?;
-        crate::process::write_atomically(&self.path(id), render(profile).as_bytes())
+        crate::process::write_atomically(&self.path(id), to_toml(profile).as_bytes())
     }
 }
 
@@ -323,11 +323,11 @@ fn check_storable(profile: &Profile) -> Result<()> {
     Ok(())
 }
 
-/// The file's text (REQ-PROF-004): only the settings that are set. Numbers
-/// and booleans are written as such when the value is exactly one; any
-/// other value, an invalid one too, is written as text so that it reads back
-/// the same.
-fn render(profile: &Profile) -> String {
+/// The text of a profile's file (REQ-PROF-004): only the settings that are
+/// set. Numbers and booleans are written as such when the value is exactly
+/// one; any other value, an invalid one too, is written as text so that it
+/// reads back the same.
+pub fn to_toml(profile: &Profile) -> String {
     let text = |s: &str| toml::Value::String(s.to_string()).to_string();
     let mut out = format!("version = {VERSION}\nname = {}\n", text(&profile.name));
     for output in &profile.outputs {
