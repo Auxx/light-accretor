@@ -1,6 +1,6 @@
 # Core, part 3: Metadata
 
-> Status: **In progress** (tasks 5 of 6); approved (owner, 2026-12-16)
+> Status: **In progress** (tasks 6 of 6); approved (owner, 2026-12-16)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2b](2026-12-16-core-2b-gain-maps.md).
 > Starts when part 2b is merged (REQ-META-008 needs gain map JPEGs).
 
@@ -272,3 +272,14 @@ both; MVP status for area 4 and step 2 marked done; the report.
   on its own.
 - Task 5 on Fedora 45 (WSL, pinned libvips): the `metadata` unit tests (44)
   and `tests/metadata.rs` (30, 26 s) pass (AC-META-008.4).
+- Task 6, the Metadata rows _(my calls)_: S6 with IPTC, S8, S10 rotated and
+  S7, each with every preset in every format and DPI empty, and every
+  format at DPI 300 with the default preset (80 rows), all with a long edge
+  of 1000 to keep the check's time. The check makes S6 with IPTC in
+  `<out>/sources/`. A Metadata row runs the usual evaluation plus
+  `check::metadata::check`, which reads the result back and checks it
+  against REQ-META's table on its own; `index.html` shows its report line
+  without pictures. The check has 275 results, all passing (release, 136 s).
+- `inspect` printed libvips' resolution as the DPI (25 for S3, 72 for a PNG
+  without `pHYs`); it now prints the core's reading of the source's DPI, or
+  "none" (orchestrator, REQ-CLI-004, REQ-META-006).
