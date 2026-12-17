@@ -295,3 +295,21 @@ both; MVP status for area 4 and step 2 marked done; the report.
   and the fix). libvips' `jpegsave` already skips such a packet silently,
   so plain JPEGs had no XMP before too; now the core decides it and warns.
   PNG keeps the whole packet.
+- Code review of the branch (2026-12-17), fixed by the orchestrator, tests
+  first: `exif:GPS…` nested in structs (IPTC Extension locations) survived
+  Keep all but GPS (new AC-META-003.3); a gain map JPEG's MPF data kept the
+  base image's old size after the XMP was inserted (584 bytes off on S7;
+  new AC-META-008.6; segments after MPF are now never touched); a source
+  with a gain map from a loader other than `uhdrload` lost its XMP; an EXIF
+  resolution of 0 gave 0 DPI; a broken GPS, EXIF or thumbnail IFD lost
+  IFD0's resolution; the check expected XMP in JPEGs whose XMP was too big.
+  Owner decision: XMP drops the source's size and resolution properties
+  (REQ-META-007, new AC-META-007.5). The review's claim that JPEG results
+  state a JFIF density was wrong (no result has APP0; LV-22).
+- The implementer rule now forbids wait loops and anything left running
+  (`.claude/agents/implementer.md`): Task 6's implementer left a `pgrep`
+  wait loop that never ended.
+- After the review fixes: all tests pass on Windows and Fedora (run at the
+  same time, so slower: 348 s and 340 s; `ac_fmt_008_6` failed once on
+  Windows under that load and passed alone); the release `check` writes 275
+  results, none failing, on both.
