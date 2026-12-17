@@ -1,7 +1,7 @@
 # CLI
 
 > Status: **Approved** (owner, 2026-12-15); the changes for profiles and
-> batches (REQ-CLI-001, 002, 003, 006 and 007, step 4) are **Draft**
+> batches (REQ-CLI-001, 002, 003, 006 and 007, step 4) approved 2026-12-17
 
 This file covers the command-line tool that runs the core without a UI. It
 is a **test tool, not a product** (vision, "not now"; MVP, target users): it

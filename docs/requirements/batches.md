@@ -1,6 +1,6 @@
 # Batches and results
 
-> Status: **Draft**
+> Status: **Approved** (owner, 2026-12-17)
 
 This file covers **batches**: adding source images, where each output puts
 its **results** and what it names them, the checks made before a run, and
