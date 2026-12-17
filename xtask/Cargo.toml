@@ -7,3 +7,5 @@ description = "Light Accretor's release tool: version check and pin check (REQ-R
 
 [dependencies]
 toml = "1"
+# Reads other processes' environment and working folder (REQ-DEV-007).
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
