@@ -1,6 +1,6 @@
 # Developer tools in xtask
 
-> Status: **In progress** (tasks 3 of 6)
+> Status: **In progress** (tasks 5 of 6)
 > Roadmap: none; tooling outside the [MVP](2026-12-16-mvp-roadmap.md),
 > which can run beside its next steps. Starts when the pull request with
 > this plan is merged.
@@ -242,3 +242,44 @@ that `--kill` stops only the first, then stop the others themselves.
   `summary::render`/`render_red` and fills the help of `cli.rs`
   (`print_change` is still `todo!()`); Task 5 uses `ids::defined` and
   `ids::tests`.
+
+### Wave 2 (2026-12-17): Tasks 2 and 5 done
+
+- **Start.** The orchestrator wrote `cli::print_change` and
+  `render_change` (`file:line:`, then `  - before` and `  + after`), because
+  Task 5 needed them and Task 2 owned `cli.rs`. Worktrees were made from
+  the branch by hand, as in wave 1.
+- **Task 2** (`test.rs`, `cli.rs`, `tests/cli.rs`). `dispatch` handles
+  `--help`/`-h` (`render_help`). `test.rs`: `parse_args`,
+  `cargo_test_args` (filters go after `--`), the pure
+  `libvips_env(root, common_dir, windows, PATH)`, `run_cargo` (one
+  `std::io::pipe()` for stdout and stderr, teed to the log) and
+  `run_tests`, which the scratch-crate tests call without libvips.
+  `fmt_files` and `clippy_diagnostics` parse the `--full` steps. Task 2
+  also wrote `fedora::command()`'s summary and usage. _(My calls.)_ The log's
+  name is in UTC (`std` has no time zone). `--red` adds `--no-fail-fast`.
+  `--full` writes one log with `==== step ====` headers. A failing test step
+  prints `render`'s text, with its own `log:` line. When cargo fails with no
+  failure in the summary, the output starts with `cargo failed:` and its
+  last 10 lines. Tests changed after red: the help padding, the path
+  separators in two tests, and the scratch binary's name
+  (`unittests src/lib.rs`). All were wrong fixtures, and the changes were
+  accepted. `cargo xtask test --test sizing` prints the summary in the main
+  checkout and in a worktree.
+- **Task 5** (`plan.rs`). `plan status` and `plan check`, as REQ-DEV-006
+  says. _(My calls, accepted at red.)_ A roadmap is `docs/plans/*-roadmap.md`.
+  Its row is a table row with a link to the plan, and its status cell is the
+  cell under `Status`; an Approved cell has no date. A plan is named by path
+  or by its bare file name. A short ID has 3 digits before the dot. A
+  Covers entry is its bullet line plus the indented lines after it, and its
+  errors are reported at its first line. `check` prints the criteria, then
+  the errors, then `N criteria, M with no test, K errors`. `plan status`
+  leaves out lines that wouldn't change. One test changed after red: a
+  fixture's `#9` equalled the roadmap's, and it became `#12` (accepted). On
+  core 2b, `plan check` finds 18 criteria, all with tests. On this plan it
+  finds 37 criteria, and only AC-DEV-004.5 has no test (Task 3).
+- **Checks.** `cargo xtask test --full` passes (fmt, Clippy, the workspace
+  tests in 220 s). This plan's status was set with `cargo xtask plan status`.
+- **Next: wave 3** (Task 3, `fedora.rs`), then the wrap-up. Task 3 can run
+  its tests on Windows through `cargo xtask test`, and calls `cargo xtask
+  test` in Fedora; `fedora::command()`'s strings are already filled.
