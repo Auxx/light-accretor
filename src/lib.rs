@@ -18,6 +18,7 @@
 //! [`vips::from_floats`]) call it themselves, since libvips must not be
 //! used from one thread while another is still starting it.
 
+pub mod batch;
 pub mod check;
 pub mod colour;
 pub mod encode;
