@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use super::model::{Profile, ProfileOutput};
+use super::model::{Profile, ProfileOutput, copy_name};
 use crate::settings::KEYS;
 use crate::{Error, Result};
 
@@ -34,11 +34,12 @@ pub struct Unreadable {
     pub reason: String,
 }
 
-/// The profiles in one folder, each remembered with the identifier of its
-/// file (`3f2a9c1e` for `3f2a9c1e.toml`).
+/// The profiles in one folder, each remembered with the path of its file
+/// as it was read, so that a hand-named file (`Blog.TOML`) is written and
+/// deleted under its own name.
 pub struct Store {
     folder: PathBuf,
-    profiles: Vec<(String, Profile)>,
+    profiles: Vec<(PathBuf, Profile)>,
 }
 
 impl Store {
@@ -107,10 +108,6 @@ impl Store {
             .collect();
         files.sort();
         for path in files {
-            let id = path
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
             let read = std::fs::read_to_string(&path)
                 .map_err(|e| e.to_string())
                 .and_then(|text| parse(&text));
@@ -125,7 +122,7 @@ impl Store {
                             other.name
                         ),
                     }),
-                    None => store.profiles.push((id, profile)),
+                    None => store.profiles.push((path, profile)),
                 },
                 Err(reason) => unreadable.push(Unreadable { path, reason }),
             }
@@ -152,6 +149,17 @@ impl Store {
         self.add(profile)
     }
 
+    /// A new profile with these outputs, saved in one write, so that a
+    /// failure leaves no profile behind (REQ-PROF-004).
+    pub fn create_with(&mut self, name: &str, outputs: Vec<ProfileOutput>) -> Result<&Profile> {
+        let mut profile = Profile::new(name)?;
+        profile.outputs = outputs;
+        self.check_unique(&profile.name, None)?;
+        check_storable(&profile)?;
+        sort_pairs(&mut profile);
+        self.add(profile)
+    }
+
     /// Changes a profile with `f` and saves it (REQ-PROF-004). When `f`
     /// fails, the result breaks a rule or the file can't be written, the
     /// profile stays as it was. Setting keys are kept in the order of
@@ -163,11 +171,7 @@ impl Store {
         profile.name = Profile::check_name(&profile.name)?;
         self.check_unique(&profile.name, Some(i))?;
         check_storable(&profile)?;
-        for output in &mut profile.outputs {
-            output
-                .pairs
-                .sort_by_key(|(k, _)| KEYS.iter().position(|key| key == k));
-        }
+        sort_pairs(&mut profile);
         self.save(&self.profiles[i].0, &profile)?;
         self.profiles[i].1 = profile;
         Ok(())
@@ -187,15 +191,9 @@ impl Store {
     pub fn duplicate(&mut self, name: &str) -> Result<&Profile> {
         let i = self.find_or_err(name)?;
         let mut copy = self.profiles[i].1.clone();
-        // My call: a long name is shortened so that `<name> copy 99` fits
-        // the 100 characters of REQ-PROF-002.
-        let base: String = copy.name.chars().take(100 - " copy 99".len()).collect();
-        let mut candidate = format!("{base} copy");
-        let mut n = 2;
-        while self.clash(&candidate, None).is_some() {
-            candidate = format!("{base} copy {n}");
-            n += 1;
-        }
+        let candidate = copy_name(&copy.name, " copy", ' ', 100, |name| {
+            self.clash(name, None).is_some()
+        });
         copy.name = Profile::check_name(&candidate)?;
         self.add(copy)
     }
@@ -203,7 +201,7 @@ impl Store {
     /// Deletes a profile and its file (REQ-PROF-003).
     pub fn delete(&mut self, name: &str) -> Result<()> {
         let i = self.find_or_err(name)?;
-        let path = self.path(&self.profiles[i].0);
+        let path = self.profiles[i].0.clone();
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -217,8 +215,10 @@ impl Store {
         self.folder.join(format!("{id}.toml"))
     }
 
+    /// The profile named `name`, ignoring spaces at both ends and letter
+    /// case, as the names are kept (REQ-PROF-002).
     fn find(&self, name: &str) -> Option<usize> {
-        let name = name.to_lowercase();
+        let name = name.trim().to_lowercase();
         self.profiles
             .iter()
             .position(|(_, p)| p.name.to_lowercase() == name)
@@ -232,7 +232,7 @@ impl Store {
     /// The profile whose name equals `name` ignoring letter case, other than
     /// the one at `except`.
     fn clash(&self, name: &str, except: Option<usize>) -> Option<&Profile> {
-        let name = name.to_lowercase();
+        let name = name.trim().to_lowercase();
         self.profiles
             .iter()
             .enumerate()
@@ -255,9 +255,9 @@ impl Store {
 
     /// Saves a new profile under a new file identifier and keeps it.
     fn add(&mut self, profile: Profile) -> Result<&Profile> {
-        let id = self.new_id();
-        self.save(&id, &profile)?;
-        self.profiles.push((id, profile));
+        let path = self.path(&self.new_id());
+        self.save(&path, &profile)?;
+        self.profiles.push((path, profile));
         match self.profiles.last() {
             Some((_, p)) => Ok(p),
             None => Err(Error::Profile("the profile wasn't kept".to_string())),
@@ -274,7 +274,8 @@ impl Store {
         let mut seed = (nanos as u32).wrapping_mul(0x9E37_79B1) ^ std::process::id();
         loop {
             let id = format!("{seed:08x}");
-            if !self.path(&id).exists() && !self.profiles.iter().any(|(i, _)| *i == id) {
+            let path = self.path(&id);
+            if !path.exists() && !self.profiles.iter().any(|(p, _)| *p == path) {
                 return id;
             }
             seed = seed.wrapping_add(1);
@@ -282,9 +283,19 @@ impl Store {
     }
 
     /// Writes a profile's file, creating the folder first (REQ-PROF-004).
-    fn save(&self, id: &str, profile: &Profile) -> Result<()> {
+    fn save(&self, path: &Path, profile: &Profile) -> Result<()> {
         std::fs::create_dir_all(&self.folder).map_err(|e| io_error(&self.folder, e))?;
-        crate::process::write_atomically(&self.path(id), to_toml(profile).as_bytes())
+        crate::process::write_atomically(path, to_toml(profile).as_bytes())
+    }
+}
+
+/// Keeps each output's keys in the order of `settings::KEYS`, so that the
+/// file and the store agree.
+fn sort_pairs(profile: &mut Profile) {
+    for output in &mut profile.outputs {
+        output
+            .pairs
+            .sort_by_key(|(k, _)| KEYS.iter().position(|key| key == k));
     }
 }
 

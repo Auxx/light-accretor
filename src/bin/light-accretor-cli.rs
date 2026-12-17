@@ -12,9 +12,9 @@ use clap::{Parser, Subcommand};
 
 use light_accretor::check;
 use light_accretor::encode::Target;
-use light_accretor::profile::model::{Profile, ProfileOutput};
+use light_accretor::profile::model::ProfileOutput;
 use light_accretor::profile::store::{Store, to_toml};
-use light_accretor::settings::{Output, check_output_name, parse_output_pairs};
+use light_accretor::settings::{Output, parse_output_pairs};
 use light_accretor::source::Source;
 use light_accretor::{Error, process};
 
@@ -347,16 +347,16 @@ fn run_profile(folder: Option<PathBuf>, action: ProfileAction) -> Result<u8> {
                     return Ok(2);
                 }
             };
-            // Everything is checked before the store changes, so that a
-            // failure leaves no profile behind.
-            Profile::check_name(&name)?;
-            if store.get(&name).is_none() {
-                store.create(&name)?;
+            // A new profile is saved with its outputs in one write, so
+            // that a failure leaves no profile behind.
+            if store.get(&name).is_some() {
+                store.update(&name, |p| {
+                    p.outputs = outputs;
+                    Ok(())
+                })?;
+            } else {
+                store.create_with(&name, outputs)?;
             }
-            store.update(&name, |p| {
-                p.outputs = outputs;
-                Ok(())
-            })?;
         }
         ProfileAction::Rename { name, new_name } => store.rename(&name, &new_name)?,
         ProfileAction::Duplicate { name } => {
@@ -375,10 +375,8 @@ fn save_outputs(text: &str) -> Result<Vec<ProfileOutput>, Vec<String>> {
     let mut problems = Vec::new();
     let mut outputs: Vec<ProfileOutput> = Vec::new();
     for (name, pairs) in tables {
+        // `Output::problems` checks the name's rules (key `name`).
         let name = name.trim().to_string();
-        if let Err(e) = check_output_name(&name) {
-            problems.push(e.to_string());
-        }
         if outputs
             .iter()
             .any(|o| o.name.to_lowercase() == name.to_lowercase())

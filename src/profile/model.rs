@@ -4,6 +4,32 @@
 use crate::settings::{self, Format, Output};
 use crate::{Error, Result};
 
+/// The first of `<base><copy>`, `<base><copy><sep>2`… for which `taken` is
+/// false. My call: when a name would pass `max` characters (REQ-PROF-002),
+/// the base is shortened by just enough for its own suffix to fit.
+pub(crate) fn copy_name(
+    base: &str,
+    copy: &str,
+    sep: char,
+    max: usize,
+    taken: impl Fn(&str) -> bool,
+) -> String {
+    let mut n = 1;
+    loop {
+        let suffix = if n == 1 {
+            copy.to_string()
+        } else {
+            format!("{copy}{sep}{n}")
+        };
+        let room = max.saturating_sub(suffix.chars().count());
+        let name: String = base.chars().take(room).chain(suffix.chars()).collect();
+        if !taken(&name) {
+            return name;
+        }
+        n += 1;
+    }
+}
+
 /// One output of a profile: its name and the settings that are set. A key
 /// that isn't in `pairs` is unset and keeps following its default
 /// (REQ-PROF-001).
@@ -89,10 +115,7 @@ impl Profile {
     /// `i` is out of range, like `Vec`'s indexing.
     pub fn duplicate_output(&mut self, i: usize) -> usize {
         let mut copy = self.outputs[i].clone();
-        // My call: when `-copy-NN` would pass the 50 characters of an output
-        // name (REQ-PROF-002), the base is shortened so that it fits.
-        let base: String = copy.name.chars().take(50 - "-copy-99".len()).collect();
-        copy.name = self.free_name(&format!("{base}-copy"));
+        copy.name = copy_name(&copy.name, "-copy", '-', 50, |name| self.taken(name, None));
         self.outputs.insert(i + 1, copy);
         i + 1
     }
@@ -296,6 +319,19 @@ mod tests {
         copy.set(0, "format", "jpeg");
         assert_eq!(get(&blog, 0, "format"), Some("png"));
         assert_ne!(copy.outputs, blog.outputs);
+    }
+
+    #[test]
+    fn ac_prof_002_3_the_100th_copy_of_a_long_output_name_still_fits() {
+        let mut p = Profile::new("Blog").unwrap();
+        p.rename_output(0, &"a".repeat(50)).unwrap();
+        for _ in 0..100 {
+            let i = p.duplicate_output(0);
+            let name = &p.outputs[i].name;
+            assert!(name.chars().count() <= 50, "{name}");
+        }
+        assert_eq!(p.outputs.len(), 101);
+        assert!(p.problems().is_empty(), "{:?}", p.problems());
     }
 
     #[test]

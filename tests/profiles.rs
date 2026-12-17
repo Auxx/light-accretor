@@ -477,3 +477,94 @@ fn ac_prof_005_1_a_folder_that_doesnt_exist_holds_no_profiles() {
     store.create("Blog").unwrap();
     assert!(folder.is_dir());
 }
+
+// ---------------------------------------------------------------- review of #16
+
+fn file_names(folder: &Path) -> Vec<String> {
+    toml_files(folder)
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn ac_prof_002_1_a_name_with_spaces_around_it_finds_the_profile() {
+    let dir = temp();
+    let (mut store, _) = Store::open(dir.path());
+    store.create("Blog").unwrap();
+    assert_eq!(store.get(" blog ").unwrap().name, "Blog");
+    store
+        .update(" Blog ", |p| {
+            p.add_output();
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(store.duplicate(" Blog ").unwrap().name, "Blog copy");
+    store.rename(" Blog copy ", "Web").unwrap();
+    store.delete(" Web ").unwrap();
+    assert_eq!(names(&store), ["Blog"]);
+    same_on_disk(&store, dir.path());
+}
+
+#[test]
+fn ac_prof_004_1_a_profile_created_with_its_outputs_is_saved_once() {
+    let dir = temp();
+    let (mut store, _) = Store::open(dir.path());
+    let mut outputs = Profile::new("x").unwrap().outputs;
+    outputs[0].name = "thumb".to_string();
+    outputs[0]
+        .pairs
+        .push(("quality".to_string(), "80".to_string()));
+    let made = store.create_with(" Blog ", outputs.clone()).unwrap();
+    assert_eq!(made.name, "Blog");
+    assert_eq!(made.outputs, outputs);
+    same_on_disk(&store, dir.path());
+
+    // Outputs the file can't hold, and a name that exists: nothing is
+    // kept or written.
+    assert!(matches!(
+        store.create_with("Web", Vec::new()),
+        Err(Error::Profile(_))
+    ));
+    let mut bad = outputs.clone();
+    bad[0].pairs.push(("qualty".to_string(), "5".to_string()));
+    assert!(store.create_with("Web", bad).is_err());
+    assert!(matches!(
+        store.create_with("BLOG", outputs),
+        Err(Error::Name(_))
+    ));
+    assert_eq!(names(&store), ["Blog"]);
+    assert_eq!(toml_files(dir.path()).len(), 1);
+}
+
+#[test]
+fn ac_prof_004_5_a_file_keeps_its_exact_name_when_changed_and_is_deleted() {
+    let dir = temp();
+    let text = light_accretor::profile::store::to_toml(&Profile::new("Blog").unwrap());
+    std::fs::write(dir.path().join("ABCD1234.TOML"), text).unwrap();
+    let (mut store, unreadable) = Store::open(dir.path());
+    assert!(unreadable.is_empty(), "{unreadable:?}");
+    store
+        .update("Blog", |p| {
+            p.add_output();
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(file_names(dir.path()), ["ABCD1234.TOML"]);
+    assert_eq!(output_names(&reload(dir.path())[0]), ["output", "output-2"]);
+    store.delete("Blog").unwrap();
+    assert!(file_names(dir.path()).is_empty());
+}
+
+#[test]
+fn ac_prof_002_2_the_100th_copy_of_a_long_name_still_fits() {
+    let dir = temp();
+    let (mut store, _) = Store::open(dir.path());
+    let long = "a".repeat(100);
+    store.create(&long).unwrap();
+    for _ in 0..100 {
+        let copy = store.duplicate(&long).unwrap();
+        assert!(copy.name.chars().count() <= 100, "{}", copy.name);
+    }
+    assert_eq!(store.list().len(), 101);
+}

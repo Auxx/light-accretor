@@ -1284,4 +1284,39 @@ fn ac_cli_006_3_an_invalid_output_name_exits_with_2_and_creates_nothing() {
     let run = profile_cli(&profiles, &["save", "Blog", "--settings", &file]);
     assert_eq!(run.status.code(), Some(2), "{}", text(&run.stderr));
     assert!(files(&profiles).is_empty());
+    // The broken name is reported once, not by two checks.
+    assert_eq!(
+        text(&run.stderr).lines().count(),
+        1,
+        "{}",
+        text(&run.stderr)
+    );
+}
+
+#[test]
+fn ac_cli_006_1_a_name_with_spaces_around_it_is_saved_trimmed() {
+    let dir = temp();
+    let profiles = dir.path().join("profiles");
+    let file = settings_file(dir.path(), EXAMPLE);
+    for _ in 0..2 {
+        // The second save replaces the outputs of the profile it made.
+        let run = profile_cli(&profiles, &["save", " Blog ", "--settings", &file]);
+        assert!(run.status.success(), "{}", text(&run.stderr));
+    }
+    let run = profile_cli(&profiles, &["list"]);
+    assert_eq!(
+        text(&run.stdout),
+        "Blog
+  thumb
+  print
+"
+    );
+    assert_eq!(files(&profiles).len(), 1);
+    assert!(profile_cli(&profiles, &["show", " blog "]).status.success());
+    assert!(
+        profile_cli(&profiles, &["delete", " Blog "])
+            .status
+            .success()
+    );
+    assert!(files(&profiles).is_empty());
 }
