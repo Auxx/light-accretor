@@ -1,7 +1,7 @@
 //! The profile model: a name and an ordered list of outputs, each a name and
 //! the settings the user has set (REQ-PROF-001, REQ-PROF-002, REQ-PROF-003).
 
-use crate::settings::{self, Output};
+use crate::settings::{self, Format, Output};
 use crate::{Error, Result};
 
 /// One output of a profile: its name and the settings that are set. A key
@@ -12,6 +12,18 @@ pub struct ProfileOutput {
     pub name: String,
     /// The set keys, one pair per key, never `name`.
     pub pairs: Vec<(String, String)>,
+}
+
+impl ProfileOutput {
+    /// A new output: the format set to JPEG, the most common, so that it
+    /// can run, and every other setting unset (REQ-PROF-003, owner decision
+    /// 2026-12-17).
+    fn new(name: &str) -> ProfileOutput {
+        ProfileOutput {
+            name: name.to_string(),
+            pairs: vec![("format".to_string(), Format::Jpeg.key().to_string())],
+        }
+    }
 }
 
 /// A named list of outputs; the order is the order a run writes them.
@@ -35,15 +47,12 @@ impl Profile {
         Ok(name.to_string())
     }
 
-    /// A profile with one output, `output`, with every setting at its
-    /// default (REQ-PROF-003).
+    /// A profile with one output, `output`, with the format set to JPEG and
+    /// every other setting at its default (REQ-PROF-003).
     pub fn new(name: &str) -> Result<Profile> {
         Ok(Profile {
             name: Profile::check_name(name)?,
-            outputs: vec![ProfileOutput {
-                name: "output".to_string(),
-                pairs: Vec::new(),
-            }],
+            outputs: vec![ProfileOutput::new("output")],
         })
     }
 
@@ -67,14 +76,11 @@ impl Profile {
         name
     }
 
-    /// Adds an output at the end, named `output`, `output-2`… (REQ-PROF-003),
-    /// and returns its index.
+    /// Adds an output at the end, named `output`, `output-2`…, with the
+    /// format set to JPEG (REQ-PROF-003), and returns its index.
     pub fn add_output(&mut self) -> usize {
         let name = self.free_name("output");
-        self.outputs.push(ProfileOutput {
-            name,
-            pairs: Vec::new(),
-        });
+        self.outputs.push(ProfileOutput::new(&name));
         self.outputs.len() - 1
     }
 
@@ -271,10 +277,14 @@ mod tests {
     fn ac_prof_003_1_new_profile_and_new_outputs() {
         let mut p = Profile::new("Blog").unwrap();
         assert_eq!(names(&p), ["output"]);
-        assert!(p.outputs[0].pairs.is_empty());
+        let jpeg = vec![("format".to_string(), "jpeg".to_string())];
+        assert_eq!(p.outputs[0].pairs, jpeg);
+        assert!(p.problems().is_empty());
         assert_eq!(p.add_output(), 1);
         assert_eq!(p.add_output(), 2);
         assert_eq!(names(&p), ["output", "output-2", "output-3"]);
+        assert!(p.outputs.iter().all(|o| o.pairs == jpeg));
+        assert!(p.outputs().is_ok());
     }
 
     #[test]

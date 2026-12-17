@@ -82,12 +82,13 @@ and, within a profile, **add**, **edit**, **duplicate**, **move** and
 **remove** an output. (Owner decision for duplicate, 2026-12-15; _my call_
 for moving.)
 
-- A new profile has one output, named `output`, with every setting at its
-  default. _(My call: a profile with no outputs can't run, so the user
-  starts from something that can.)_
+- A new profile has one output, named `output`, with the format set to
+  JPEG, the most common, and every other setting at its default. _(My call:
+  a profile with no outputs can't run, so the user starts from something
+  that can. Owner decision for JPEG, 2026-12-17.)_
 - A new output is added at the end, named `output`, or `output-2`,
-  `output-3` and so on when that name is taken, with every setting at its
-  default.
+  `output-3` and so on when that name is taken, with the format set to JPEG
+  and every other setting at its default.
 - **Duplicating** a profile makes a new one with a copy of every output, named
   `<name> copy`, or `<name> copy 2`, `<name> copy 3` and so on. Duplicating
   an output puts the copy right after it, named `<name>-copy`,
@@ -111,8 +112,8 @@ fixed (REQ-BATCH-004). _(My call.)_
 **Acceptance criteria**
 
 - **AC-PROF-003.1** A new profile has one output named `output` whose
-  settings are all unset; adding two outputs gives `output-2` and
-  `output-3`, in that order.
+  only set setting is the format, JPEG, and which can run; adding two
+  outputs gives `output-2` and `output-3`, in that order, set the same way.
 - **AC-PROF-003.2** Duplicating `Blog` twice gives `Blog copy` and
   `Blog copy 2`, each with outputs equal to `Blog`'s; changing an output of
   the copy doesn't change `Blog`.
