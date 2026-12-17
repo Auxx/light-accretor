@@ -18,6 +18,8 @@ it too: they were not confirmed separately and can be revisited cheaply.
 | [hdr.md](hdr.md)           | HDR conversions                     | `REQ-HDR`  |
 | [sizing.md](sizing.md)     | Sizing                              | `REQ-SIZE` |
 | [metadata.md](metadata.md) | Metadata                            | `REQ-META` |
+| [profiles.md](profiles.md) | Profiles                            | `REQ-PROF` |
+| [batches.md](batches.md)   | Batches and results                 | `REQ-BATCH` |
 | [cli.md](cli.md)           | The CLI (a test tool, not shipped)  | `REQ-CLI`  |
 | [releases.md](releases.md) | CI and releases                     | `REQ-REL`  |
 | [dev-tools.md](dev-tools.md) | Developer tools (not shipped)     | `REQ-DEV`  |
