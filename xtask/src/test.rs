@@ -22,22 +22,25 @@ pub struct Args {
     pub filters: Vec<String>,
 }
 
-const USAGE: &str = "usage: cargo xtask test [--test <name>]... [--red] [<filter>...]\n\
-       cargo xtask test --full\n\
-\n\
-Runs `cargo test --test <name>... -- <filter>...` and prints a summary: a line\n\
-per test binary, a total, the failures and the log's path\n\
-(target/xtask/logs/<date>-<time>-test.log, in UTC). Puts libvips on cargo's PATH\n\
-and, in a worktree without third_party/libvips, uses the main checkout's.\n\
-\n\
-  --test <name>  run only this integration test file; repeatable\n\
-  <filter>       run only the tests whose name contains it; several allowed\n\
-  --red          check that every test failed for the right reason\n\
-                 (an assertion or a todo!(), not a compile error or another panic)\n\
-  --full         run `cargo fmt --check`, `cargo clippy --workspace --all-targets\n\
-                 -- -D warnings` and `cargo test --workspace --no-fail-fast`, each\n\
-                 one even when an earlier one fails; takes no other argument\n\
-\n\
+// A plain multi-line literal: a `\` at a line's end would strip the next
+// line's indentation.
+const USAGE: &str = "\
+usage: cargo xtask test [--test <name>]... [--red] [<filter>...]
+       cargo xtask test --full
+
+Runs `cargo test --test <name>... -- <filter>...` and prints a summary: a line
+per test binary, a total, the failures and the log's path
+(target/xtask/logs/<date>-<time>-test.log, in UTC). Puts libvips on cargo's PATH
+and, in a worktree without third_party/libvips, uses the main checkout's.
+
+  --test <name>  run only this integration test file; repeatable
+  <filter>       run only the tests whose name contains it; several allowed
+  --red          check that every test failed for the right reason
+                 (an assertion or a todo!(), not a compile error or another panic)
+  --full         run `cargo fmt --check`, `cargo clippy --workspace --all-targets
+                 -- -D warnings` and `cargo test --workspace --no-fail-fast`, each
+                 one even when an earlier one fails; takes no other argument
+
 Exit code: 0 when everything passed, 1 when a test or a step failed.";
 
 pub fn command() -> Command {

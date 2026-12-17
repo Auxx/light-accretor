@@ -10,10 +10,6 @@
 //!
 //! Preparing and tagging a release (REQ-REL-007, REQ-REL-008) come later.
 
-// Items of one task are used by a later one (summary by test, ids by plan);
-// the wrap-up removes this.
-#![allow(dead_code)]
-
 mod cli;
 mod fedora;
 mod ids;

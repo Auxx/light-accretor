@@ -19,8 +19,8 @@ Tests come first, in two phases:
    brief names. Add only the code needed for them to compile: new functions
    and types as stubs whose bodies are `todo!()`. Run the new tests and make
    sure each one fails on an assertion or on a `todo!()`, not on a compile
-   error, a missing file or something unrelated. Keep each test's failure
-   line (the `panicked at` line and its message) for your report. If the
+   error, a missing file or something unrelated (`cargo xtask test --red`
+   says which). Keep each test's failure line for your report. If the
    brief asks for a **checkpoint**, stop now and report (see below);
    otherwise go straight on to green.
 2. **Green.** Write the code until the new tests pass, then run the
@@ -54,9 +54,10 @@ Tests come first, in two phases:
   On Windows these hang or start processes that never exit, and a stuck
   command holds back your report. A scratch test you need for a moment
   goes in with Write and comes out with a shell `rm`.
-- Run the focused tests while you work. Show only what you act on: pipe
-  `cargo` output through `grep` (or `Select-String`) for the `test result`
-  lines, `panicked at` and `error`.
+- Run tests with `cargo xtask test --test <file> <filter>` (a short
+  summary; libvips is prepared, in a worktree too), check red with
+  `cargo xtask test --red …`, and before reporting stop what you left
+  running with `cargo xtask procs --kill`.
 - Run every command in the foreground. Give one that can take more than
   two minutes (a whole test file, Clippy for the workspace, a release
   `check`) the shell tool's longest timeout, 600000 ms, so that it isn't
@@ -66,8 +67,8 @@ Tests come first, in two phases:
   with `sleep`, `pgrep` polling): a loop whose condition is never met runs
   for ever and holds back your report. If you must wait for a file or a
   condition, give it a timeout (`timeout 600 …`) and say in your report
-  when it ran out. Before reporting, stop every process you started (`cargo`,
-  `python`, the CLI, shells) and check that none is left.
+  when it ran out. Before reporting, stop every process you started
+  (`cargo xtask procs --kill`; shells by hand) and check that none is left.
 
 ## Report
 

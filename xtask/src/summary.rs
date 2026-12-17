@@ -348,20 +348,6 @@ pub fn render_red(summary: &Summary, log: &Path) -> (String, Outcome) {
     )
 }
 
-/// Prints `render` (REQ-DEV-002).
-pub fn print(summary: &Summary, log: &Path) -> Outcome {
-    let (text, outcome) = render(summary, log);
-    println!("{text}");
-    outcome
-}
-
-/// Prints `render_red` (REQ-DEV-003).
-pub fn print_red(summary: &Summary, log: &Path) -> Outcome {
-    let (text, outcome) = render_red(summary, log);
-    println!("{text}");
-    outcome
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
