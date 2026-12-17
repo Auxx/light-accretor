@@ -9,7 +9,7 @@ use rs_vips::VipsImage;
 use crate::encode::Resolved;
 use crate::metadata::exif::Exif;
 use crate::metadata::xmp::{self, Xmp};
-use crate::metadata::{app13, dpi, jpeg};
+use crate::metadata::{SOURCE_SIZE_XMP, app13, dpi, jpeg};
 use crate::settings::{Format, Metadata, Output};
 use crate::source::Source;
 use crate::vips;
@@ -120,7 +120,7 @@ impl Checker {
                 .any(|f| f.starts_with("exif-ifd3-"));
         let kept_exif = !remove && source_exif_blob.is_some();
         let want_gps = preset == Metadata::KeepAll && source_gps;
-        let want_xmp = !remove && cleaned_source_xmp(source, preset);
+        let want_xmp = !remove && cleaned_source_xmp(source, preset, format);
         let source_iptc = vips::blob(&source.image, "iptc-data").and_then(|b| app13::iptc_only(&b));
         let want_iptc = format == Format::Jpeg && !remove && source_iptc.is_some();
         // REQ-META-006: the output's DPI, else the source's; a PNG, and a
@@ -331,8 +331,15 @@ impl Checker {
         if text.contains("HasExtendedXMP") {
             self.problem(format!("XMP has xmpNote:HasExtendedXMP in a {what}"));
         }
-        if preset == Metadata::KeepAllButGps && text.contains("exif:GPS") {
+        // At any depth, whatever the prefix (REQ-META-003).
+        if preset == Metadata::KeepAllButGps && packet.has_properties(xmp::EXIF, "GPS") {
             self.problem(format!("GPS in the XMP of a {what}"));
+        }
+        // The source's size and resolution (REQ-META-007).
+        for (namespace, name) in SOURCE_SIZE_XMP {
+            if packet.has_properties(namespace, name) {
+                self.problem(format!("XMP has the source's {name} in a {what}"));
+            }
         }
         if let Some(o) = packet.get_property(xmp::TIFF, "Orientation")
             && o.trim() != "1"
@@ -343,10 +350,11 @@ impl Checker {
 }
 
 /// Whether the source's XMP, cleaned as REQ-META-007 and 003 say, has any
-/// property left: then a result that keeps XMP has it.
-fn cleaned_source_xmp(source: &Source, preset: Metadata) -> bool {
+/// property left and, in a JPEG, fits one segment (REQ-META-008): then a
+/// result that keeps XMP has it.
+fn cleaned_source_xmp(source: &Source, preset: Metadata, format: Format) -> bool {
     // `uhdrload` drops a gain map JPEG's XMP (LV-9): read it from the file.
-    let blob = if source.encoding.gain_map {
+    let blob = if source.loader == "uhdrload" {
         std::fs::read(&source.path)
             .ok()
             .and_then(|b| jpeg::read_xmp(&b))
@@ -360,10 +368,13 @@ fn cleaned_source_xmp(source: &Source, preset: Metadata) -> bool {
         x.remove_schema(schema);
     }
     x.remove_properties(xmp::XMP_NOTE, "HasExtendedXMP");
+    for (namespace, name) in SOURCE_SIZE_XMP {
+        x.remove_properties(namespace, name);
+    }
     if preset == Metadata::KeepAllButGps {
         x.remove_properties(xmp::EXIF, "GPS");
     }
-    !x.is_empty()
+    !x.is_empty() && !(format == Format::Jpeg && x.serialise().len() > jpeg::MAX_PACKET)
 }
 
 /// The ids of a Photoshop block's resources.

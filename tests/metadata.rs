@@ -1643,6 +1643,23 @@ fn ac_meta_008_5_xmp_over_64_kb_is_dropped_from_jpegs_and_kept_whole_in_a_png() 
         .expect("the fixture is saved");
     let s = Loaded::new(Source::open(&path).expect("the fixture opens"), Some(dir));
 
+    // The check's Metadata evaluation accepts both JPEGs (REQ-CLI-005).
+    let check_dir = temp();
+    let mut sdr_output = out(Format::Jpeg, Metadata::KeepAll, SMALL);
+    sdr_output.hdr = Some(HdrHandling::Sdr);
+    for output in [out(Format::Jpeg, Metadata::KeepAll, SMALL), sdr_output] {
+        let (bytes, resolved, _) = s.encode(&output);
+        let path = check_dir.path().join(format!("{}.jpg", resolved.gain_map));
+        std::fs::write(&path, &bytes).unwrap();
+        let found = check::metadata::check(&path, &s.source, &output, &resolved);
+        assert!(
+            found.problems.is_empty(),
+            "the check, gain map {}: {:?}",
+            resolved.gain_map,
+            found.problems
+        );
+    }
+
     // A gain map JPEG: no XMP, its other metadata, and its gain map.
     let (bytes, resolved, size) = s.encode(&out(Format::Jpeg, Metadata::KeepAll, SMALL));
     assert!(resolved.gain_map, "the result is a gain map JPEG");
@@ -1677,6 +1694,170 @@ fn ac_meta_008_5_xmp_over_64_kb_is_dropped_from_jpegs_and_kept_whole_in_a_png() 
     assert_eq!(
         x.get_property(xmp::XMP, "Label").as_deref(),
         Some(label.as_str())
+    );
+}
+
+/// The MP entries of a JPEG as (size, offset), and where its MPF header
+/// starts (the offsets count from it).
+fn mpf_entries(jpeg: &[u8]) -> (usize, Vec<(u32, u32)>) {
+    let mut at = 2;
+    loop {
+        assert!(jpeg[at] == 0xFF && jpeg[at + 1] != 0xDA, "no MPF segment");
+        let len = usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+        if jpeg[at + 1] == 0xE2 && jpeg[at + 4..].starts_with(b"MPF\0") {
+            let header = at + 8;
+            let t = &jpeg[header..];
+            let big = t.starts_with(b"MM");
+            let u16r = |o: usize| {
+                let b = [t[o], t[o + 1]];
+                if big {
+                    u16::from_be_bytes(b)
+                } else {
+                    u16::from_le_bytes(b)
+                }
+            };
+            let u32r = |o: usize| {
+                let b = [t[o], t[o + 1], t[o + 2], t[o + 3]];
+                if big {
+                    u32::from_be_bytes(b)
+                } else {
+                    u32::from_le_bytes(b)
+                }
+            };
+            let ifd = u32r(4) as usize;
+            for i in 0..usize::from(u16r(ifd)) {
+                let e = ifd + 2 + 12 * i;
+                if u16r(e) == 0xB002 {
+                    let data = u32r(e + 8) as usize;
+                    return (
+                        header,
+                        (0..u32r(e + 4) as usize / 16)
+                            .map(|k| (u32r(data + 16 * k + 4), u32r(data + 16 * k + 8)))
+                            .collect(),
+                    );
+                }
+            }
+            panic!("no MP entries");
+        }
+        at += 2 + len;
+    }
+}
+
+#[test]
+fn ac_meta_008_6_the_mpf_data_matches_the_file() {
+    for file in [S5, S7] {
+        let s = Loaded::open(file);
+        for preset in [Metadata::KeepAll, Metadata::RemoveAll] {
+            let (bytes, resolved, _) = s.encode(&out(Format::Jpeg, preset, SMALL));
+            let what = format!("{file} with {preset:?}");
+            assert!(resolved.gain_map, "{what}");
+            let (header, entries) = mpf_entries(&bytes);
+            // The gain map image starts at the last EOI-SOI boundary.
+            let gain_map_at = bytes
+                .windows(4)
+                .rposition(|w| w == [0xFF, 0xD9, 0xFF, 0xD8])
+                .expect("the gain map")
+                + 2;
+            assert_eq!(
+                entries[0].0 as usize, gain_map_at,
+                "{what}: the base image's size"
+            );
+            assert_eq!(
+                entries[1].1 as usize,
+                gain_map_at - header,
+                "{what}: the gain map's offset"
+            );
+            assert_eq!(
+                entries[1].0 as usize,
+                bytes.len() - gain_map_at,
+                "{what}: the gain map's size"
+            );
+        }
+    }
+}
+
+/// IPTC Extension locations with GPS inside them (AC-META-003.3).
+const LOCATIONS: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" xmlns:exif="http://ns.adobe.com/exif/1.0/"><Iptc4xmpExt:LocationShown><rdf:Bag><rdf:li rdf:parseType="Resource"><Iptc4xmpExt:City>Lisbon</Iptc4xmpExt:City><exif:GPSLatitude>38,42.0N</exif:GPSLatitude><exif:GPSLongitude>9,8.0W</exif:GPSLongitude></rdf:li></rdf:Bag></Iptc4xmpExt:LocationShown></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+
+const IPTC_EXT: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
+
+#[test]
+fn ac_meta_003_3_keep_all_but_gps_removes_gps_nested_in_locations() {
+    let s = s10_with_xmp(|x| x.merge(&Xmp::parse(LOCATIONS.as_bytes()).unwrap()));
+    let source = Xmp::parse(&s.blob("xmp-data").unwrap()).unwrap();
+    assert!(
+        source.has_properties(xmp::EXIF, "GPS"),
+        "the fixture has nested GPS"
+    );
+    for format in FORMATS {
+        let back = s.result(&out(format, Metadata::KeepAllButGps, SMALL));
+        let what = back.what("S10 with locations");
+        let x = back.xmp().unwrap_or_else(|| panic!("{what}: no XMP"));
+        assert!(!x.has_properties(xmp::EXIF, "GPS"), "{what}: GPS in XMP");
+        assert!(x.has_properties(IPTC_EXT, "City"), "{what}: the city");
+        let text = String::from_utf8_lossy(&x.serialise()).into_owned();
+        assert!(!text.contains("38,42"), "{what}: {text}");
+        // Keep all keeps them.
+        let kept = s.result(&out(format, Metadata::KeepAll, SMALL));
+        assert!(
+            kept.xmp()
+                .is_some_and(|x| x.has_properties(xmp::EXIF, "GPS")),
+            "{what}: Keep all keeps the nested GPS"
+        );
+    }
+}
+
+/// The size and resolution properties of XMP that describe the source
+/// (REQ-META-007).
+const STALE_SIZE: [(&str, &str); 7] = [
+    (xmp::TIFF, "ImageWidth"),
+    (xmp::TIFF, "ImageLength"),
+    (xmp::TIFF, "XResolution"),
+    (xmp::TIFF, "YResolution"),
+    (xmp::TIFF, "ResolutionUnit"),
+    (xmp::EXIF, "PixelXDimension"),
+    (xmp::EXIF, "PixelYDimension"),
+];
+
+#[test]
+fn ac_meta_007_5_xmp_loses_the_sources_size_and_resolution() {
+    let s = s10_with_xmp(|x| {
+        for (ns, name) in STALE_SIZE {
+            x.set_property(ns, name, "4080");
+        }
+        x.set_property(xmp::XMP, "CreatorTool", "a test");
+    });
+    for format in FORMATS {
+        let back = s.result(&out(format, Metadata::KeepAll, SMALL));
+        let what = back.what("S10 with size and resolution in XMP");
+        let x = back.xmp().unwrap_or_else(|| panic!("{what}: no XMP"));
+        for (ns, name) in STALE_SIZE {
+            assert!(x.get_property(ns, name).is_none(), "{what}: {name}");
+        }
+        assert_eq!(
+            x.get_property(xmp::XMP, "CreatorTool").as_deref(),
+            Some("a test"),
+            "{what}: its other properties"
+        );
+    }
+}
+
+#[test]
+fn req_meta_008_only_a_gain_map_jpeg_source_has_its_xmp_read_from_the_file() {
+    // A source with a gain map from another loader (as libvips can attach to
+    // AVIF or JPEG XL) keeps the XMP its loader read: the core reads the
+    // file itself only for `uhdrload`'s JPEGs (LV-9).
+    let mut s3 = open(S3);
+    s3.encoding.gain_map = true;
+    let output = out(Format::Png, Metadata::KeepAll, SMALL);
+    let resolved = light_accretor::encode::resolve(&output, &s3.encoding).unwrap();
+    let meta = light_accretor::metadata::for_result(&s3, &output, &resolved, (400, 300)).unwrap();
+    let mut image = s3.image.copy().unwrap();
+    meta.apply(&mut image).unwrap();
+    let x = Xmp::parse(&vips::blob(&image, "xmp-data").expect("the XMP is kept")).unwrap();
+    assert_eq!(
+        x.get_property(xmp::XMP_MM, "DocumentID").as_deref(),
+        Some("xmp.did:27c943aa-634d-e146-a4f1-913af1e133ea")
     );
 }
 

@@ -98,7 +98,8 @@ impl Element {
     }
 
     /// Removes the properties (attributes and child elements) for which
-    /// `remove` says so.
+    /// `remove` says so, at any depth: inside structs and arrays too, such as
+    /// the GPS of an IPTC Extension location (REQ-META-003).
     fn remove_properties_where(&mut self, remove: &dyn Fn(&str, &str) -> bool) {
         self.attrs
             .retain(|a| !(a.is_property() && remove(&a.ns, &a.local)));
@@ -106,6 +107,22 @@ impl Element {
             Node::Element(e) => !remove(&e.ns, &e.local),
             Node::Text(_) => true,
         });
+        for child in &mut self.children {
+            if let Node::Element(e) = child {
+                e.remove_properties_where(remove);
+            }
+        }
+    }
+
+    /// Whether a property for which `matches` says so is here, at any depth.
+    fn any_property(&self, matches: &dyn Fn(&str, &str) -> bool) -> bool {
+        self.attrs
+            .iter()
+            .any(|a| a.is_property() && matches(&a.ns, &a.local))
+            || self.children.iter().any(|c| match c {
+                Node::Element(e) => matches(&e.ns, &e.local) || e.any_property(matches),
+                Node::Text(_) => false,
+            })
     }
 
     fn has_properties(&self) -> bool {
@@ -429,6 +446,14 @@ impl Xmp {
         }
     }
 
+    /// Whether any property of a schema whose name starts with `prefix` is in
+    /// the packet, at any depth (inside structs and arrays too).
+    pub fn has_properties(&self, namespace: &str, prefix: &str) -> bool {
+        self.descriptions
+            .iter()
+            .any(|d| d.any_property(&|ns, name| ns == namespace && name.starts_with(prefix)))
+    }
+
     /// A simple property's value, if the packet has it.
     pub fn get_property(&self, namespace: &str, name: &str) -> Option<String> {
         for description in &self.descriptions {
@@ -530,9 +555,17 @@ impl Xmp {
         out.into_bytes()
     }
 
+    /// Removes a top-level property, wherever its description has it: a clash
+    /// in `merge` is between top-level properties only.
     fn remove_properties_where_exact(&mut self, namespace: &str, name: &str) {
         for description in &mut self.descriptions {
-            description.remove_properties_where(&|ns, local| ns == namespace && local == name);
+            description
+                .attrs
+                .retain(|a| !(a.is_property() && a.ns == namespace && a.local == name));
+            description.children.retain(|c| match c {
+                Node::Element(e) => !e.is_property_of(namespace, name),
+                Node::Text(_) => true,
+            });
         }
     }
 
@@ -757,6 +790,35 @@ mod tests {
             out.get_property(XMP_NOTE, "HasExtendedXMP").as_deref(),
             Some("B3F948B083073864A9E83067EC97E4C6")
         );
+    }
+
+    /// GPS inside IPTC Extension locations: an element-form struct in a bag,
+    /// and an attribute-form struct.
+    const LOCATIONS: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" xmlns:exif="http://ns.adobe.com/exif/1.0/">
+  <Iptc4xmpExt:LocationShown><rdf:Bag><rdf:li rdf:parseType="Resource">
+   <Iptc4xmpExt:City>Lisbon</Iptc4xmpExt:City>
+   <exif:GPSLatitude>38,42.0N</exif:GPSLatitude>
+   <exif:GPSLongitude>9,8.0W</exif:GPSLongitude>
+  </rdf:li></rdf:Bag></Iptc4xmpExt:LocationShown>
+  <Iptc4xmpExt:LocationCreated><rdf:Description Iptc4xmpExt:City="Porto" exif:GPSLatitude="41,9.0N" exif:GPSAltitude="80/1"/></Iptc4xmpExt:LocationCreated>
+ </rdf:Description>
+</rdf:RDF></x:xmpmeta>"#;
+
+    // AC-META-003.3
+    #[test]
+    fn ac_meta_003_3_gps_nested_in_structs_is_removed() {
+        let mut xmp = Xmp::parse(LOCATIONS.as_bytes()).expect("parses");
+        assert!(xmp.has_properties(EXIF, "GPS"), "nested GPS is found");
+        assert!(!xmp.has_properties(EXIF, "Flash"));
+        xmp.remove_properties(EXIF, "GPS");
+        assert!(!xmp.has_properties(EXIF, "GPS"));
+        let out = reparsed(&xmp);
+        let text = String::from_utf8(out.serialise()).expect("UTF-8");
+        assert!(!text.contains("GPS"), "{text}");
+        assert!(!text.contains("38,42") && !text.contains("41,9"), "{text}");
+        assert!(text.contains("Lisbon") && text.contains("Porto"), "{text}");
+        assert!(out.has_properties("http://iptc.org/std/Iptc4xmpExt/2008-02-29/", "City"));
     }
 
     #[test]

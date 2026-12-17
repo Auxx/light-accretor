@@ -109,6 +109,9 @@ pub fn for_result(
                     x.remove_schema(schema);
                 }
                 x.remove_properties(xmp::XMP_NOTE, "HasExtendedXMP");
+                for (namespace, name) in SOURCE_SIZE_XMP {
+                    x.remove_properties(namespace, name);
+                }
                 if preset == Metadata::KeepAllButGps {
                     x.remove_properties(xmp::EXIF, "GPS");
                 }
@@ -239,10 +242,24 @@ impl ResultMetadata {
     }
 }
 
+/// The XMP properties that describe the source's size and resolution, which
+/// EXIF states for the result: a result's XMP never has them (REQ-META-007,
+/// owner decision 2026-12-17).
+pub const SOURCE_SIZE_XMP: [(&str, &str); 7] = [
+    (xmp::TIFF, "ImageWidth"),
+    (xmp::TIFF, "ImageLength"),
+    (xmp::TIFF, "XResolution"),
+    (xmp::TIFF, "YResolution"),
+    (xmp::TIFF, "ResolutionUnit"),
+    (xmp::EXIF, "PixelXDimension"),
+    (xmp::EXIF, "PixelYDimension"),
+];
+
 /// The source's XMP packet. `uhdrload` drops a gain map JPEG's XMP (LV-9), so
-/// for one the core reads it from the file itself (REQ-META-008).
+/// for one the core reads it from the file itself (REQ-META-008); a gain map
+/// that another loader attaches leaves its XMP where it was.
 fn source_xmp(source: &Source) -> Option<Vec<u8>> {
-    if !source.encoding.gain_map {
+    if source.loader != "uhdrload" {
         return vips::blob(&source.image, "xmp-data");
     }
     match std::fs::read(&source.path) {

@@ -127,19 +127,17 @@ impl Exif {
                 .find(|e| e.tag == tag)
                 .and_then(|e| e.integer)
         };
-        let mut gps = false;
-        if let Some(offset) = pointer(&entries, GPS_POINTER) {
-            tiff.ifd(offset)?;
-            gps = true;
-        }
-        if let Some(offset) = pointer(&entries, EXIF_POINTER) {
-            let (exif, _) = tiff.ifd(offset)?;
+        // The sub-IFDs are read on a best-effort basis: a broken one doesn't
+        // lose IFD0's resolution and orientation. A pointer that is there
+        // counts as the kind being there (GPS, a thumbnail), so that the
+        // checks never miss one.
+        let gps = pointer(&entries, GPS_POINTER).is_some();
+        if let Some(offset) = pointer(&entries, EXIF_POINTER)
+            && let Ok((exif, _)) = tiff.ifd(offset)
+        {
             entries.extend(exif);
         }
         let thumbnail = next != 0;
-        if thumbnail {
-            tiff.ifd(next)?;
-        }
         Ok(Exif {
             entries,
             gps,
@@ -154,7 +152,8 @@ impl Exif {
     /// DPI from XResolution, YResolution and ResolutionUnit (inch or cm).
     pub fn dpi(&self) -> Option<f64> {
         let (n, d) = self.find(X_RESOLUTION)?.rational?;
-        if d == 0 {
+        // No resolution, rather than a DPI of 0 or infinity.
+        if n == 0 || d == 0 {
             return None;
         }
         let per_unit = f64::from(n) / f64::from(d);
@@ -453,6 +452,66 @@ mod tests {
             Exif::parse(&tiff(&no_resolution)).expect("parses").dpi(),
             None
         );
+    }
+
+    #[test]
+    fn exif_dpi_of_a_zero_resolution_is_none() {
+        let zero = Spec {
+            resolution: Some((0, 1)),
+            ..spec(false)
+        };
+        assert_eq!(Exif::parse(&tiff(&zero)).expect("parses").dpi(), None);
+    }
+
+    /// Points an IFD0 pointer (or, with `tag` None, the link to IFD1) past
+    /// the end of the data.
+    fn break_pointer(blob: &mut [u8], big: bool, tag: Option<u16>) {
+        let u16r = |b: &[u8], o: usize| {
+            let v = [b[o], b[o + 1]];
+            if big {
+                u16::from_be_bytes(v)
+            } else {
+                u16::from_le_bytes(v)
+            }
+        };
+        let far = if big {
+            0xFFFF_FF00u32.to_be_bytes()
+        } else {
+            0xFFFF_FF00u32.to_le_bytes()
+        };
+        let count = usize::from(u16r(blob, 8));
+        let at = match tag {
+            Some(tag) => {
+                (0..count)
+                    .map(|i| 10 + 12 * i)
+                    .find(|e| u16r(blob, *e) == tag)
+                    .expect("the pointer")
+                    + 8
+            }
+            None => 10 + 12 * count,
+        };
+        blob[at..at + 4].copy_from_slice(&far);
+    }
+
+    #[test]
+    fn a_broken_sub_ifd_keeps_ifd0() {
+        for big in [false, true] {
+            for (what, tag) in [
+                ("GPS", Some(GPS_POINTER)),
+                ("EXIF", Some(EXIF_POINTER)),
+                ("IFD1", None),
+            ] {
+                let mut blob = tiff(&spec(big));
+                break_pointer(&mut blob, big, tag);
+                let exif =
+                    Exif::parse(&blob).unwrap_or_else(|e| panic!("a broken {what} pointer: {e}"));
+                assert_eq!(exif.dpi(), Some(300.0), "{what}, big-endian {big}");
+                assert_eq!(exif.orientation(), Some(6), "{what}, big-endian {big}");
+                // The pointer is there, so the kind counts as present.
+                assert!(exif.has_gps(), "{what}: GPS");
+                assert!(exif.has_thumbnail(), "{what}: thumbnail");
+            }
+        }
     }
 
     #[test]
