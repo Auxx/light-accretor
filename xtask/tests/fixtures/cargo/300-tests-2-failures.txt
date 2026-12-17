@@ -1,0 +1,391 @@
+   Compiling xtask v0.0.0 (C:\dev\light-accretor\.claude\worktrees\task-1\xtask)
+   Compiling light-accretor v0.1.0 (C:\dev\light-accretor\.claude\worktrees\task-1)
+    Finished `test` profile [optimized + debuginfo] target(s) in 5.80s
+     Running unittests src\lib.rs (target\debug\build\light-accretor/3b78464c2c6a2d6f\out\light_accretor-3b78464c2c6a2d6f.exe)
+
+running 93 tests
+test check::compare::tests::gain_map_class_limits_and_peak_rule ... ok
+test check::compare::tests::gain_map_kept_and_resized_limits ... ok
+test check::compare::tests::hlg_clips_above_1000_nits ... ok
+test check::tonemap::tests::a_pixel_keeps_its_ratios ... ok
+test check::tags::tests::walks_boxes ... ok
+test check::tonemap::tests::the_curve_is_the_identity_up_to_the_knee_and_reaches_one_at_the_peak ... ok
+test colour::icc::tests::gamma_curve_is_not_srgb ... ok
+test colour::tests::hlg_round_trips ... ok
+test colour::icc::tests::parametric_srgb_curve_is_srgb ... ok
+test colour::tests::bt709_to_bt2020_matches_bt2087 ... ok
+test colour::tests::pq_203_nits_is_58_percent ... ok
+test colour::icc::tests::own_profiles_parse_back_as_their_standard ... ok
+test colour::tests::srgb_round_trips ... ok
+test hdr::light::tests::ac_hdr_002_5_the_hlg_intensity_target_is_1000_nits ... ok
+test hdr::light::tests::ac_hdr_002_5_the_pq_intensity_target_is_max_cll_but_at_least_sdr_white ... ok
+test hdr::light::tests::ac_hdr_002_measure_of_nothing_is_black ... ok
+test colour::tests::display_p3_pcs_matches_its_icc_profile ... ok
+test hdr::light::tests::ac_hdr_002_measure_takes_the_largest_component_of_each_pixel ... ok
+test hdr::light::tests::ac_hdr_002_measure_ignores_negative_components ... ok
+test hdr::peak::tests::nits_are_the_value_times_sdr_white ... ok
+test jxl::tests::a_bare_codestream_reads_the_same_as_its_container ... ok
+test jxl::tests::a_box_cut_off_after_a_complete_header_is_ignored ... ok
+test jxl::tests::a_header_spread_over_jxlp_boxes_is_read ... ok
+test jxl::tests::a_truncated_header_is_damaged_not_a_panic ... ok
+test jxl::tests::random_bytes_are_damaged_not_a_panic ... ok
+test jxl::tests::s4_reads_704_nits ... ok
+test metadata::app13::tests::app13_extended_length_dataset ... ok
+test metadata::app13::tests::app13_damaged_block_does_not_panic ... ok
+test jxl::tests::an_sdr_file_with_custom_primaries_reads_none ... ok
+test jxl::tests::custom_primaries_read_their_intensity_target ... ok
+test check::compare::tests::identical_images_have_no_difference ... ok
+test metadata::app13::tests::app13_resource_names_and_odd_sizes_are_skipped_correctly ... ok
+test metadata::app13::tests::app13_filter_with_and_without_signature ... ok
+test metadata::exif::tests::a_broken_sub_ifd_keeps_ifd0 ... ok
+test jxl::tests::s13_reads_604_nits ... ok
+test jxl::tests::a_png_is_damaged_not_a_panic ... ok
+test metadata::exif::tests::exif_dpi_of_a_zero_resolution_is_none ... ok
+test metadata::exif::tests::exif_header_is_optional ... ok
+test metadata::exif::tests::exif_reads_both_byte_orders ... ok
+test metadata::exif::tests::exif_tags_leave_out_pointers ... ok
+test metadata::exif::tests::exif_dpi_units ... ok
+test metadata::exif::tests::exif_truncated_or_garbage_is_damaged ... ok
+test metadata::exif::tests::exif_without_gps_or_thumbnail ... ok
+test metadata::jpeg::tests::an_xmp_segment_after_mpf_is_left_alone ... ok
+test metadata::jpeg::tests::read_xmp_gives_the_base_images_packet ... ok
+test metadata::jpeg::tests::read_xmp_is_none_for_damaged_data ... ok
+test metadata::jpeg::tests::set_and_remove_xmp_keep_the_mpf_data_right ... ok
+test metadata::jpeg::tests::read_xmp_is_none_without_a_segment_even_when_the_gain_map_has_one ... ok
+test metadata::jpeg::tests::set_xmp_puts_the_segment_after_a_jfif_header_too ... ok
+test metadata::jpeg::tests::set_xmp_adds_one_segment_after_exif_and_before_mpf ... ok
+test metadata::jpeg::tests::set_xmp_replaces_the_segments_there_and_keeps_the_gain_maps ... ok
+test metadata::jpeg::tests::set_xmp_reports_damaged_data_without_panicking ... ok
+test metadata::jpeg::tests::set_xmp_takes_the_largest_packet_and_refuses_a_larger_one ... ok
+test metadata::jpeg::tests::set_xmp_works_without_any_leading_segment ... ok
+test metadata::xmp::tests::ac_meta_005_2_orientation_is_set_in_an_element ... ok
+test metadata::xmp::tests::ac_meta_003_3_gps_nested_in_structs_is_removed ... ok
+test metadata::xmp::tests::ac_meta_005_2_orientation_is_set_in_an_attribute ... ok
+test metadata::xmp::tests::an_unparsable_packet_is_damaged ... ok
+test metadata::app13::tests::ac_meta_002_2_filter_drops_resolution_and_thumbnail_keeps_iptc ... ok
+test metadata::xmp::tests::is_empty_is_false_with_properties_and_true_without ... ok
+test metadata::xmp::tests::get_property_reads_attributes_and_elements ... ok
+test metadata::exif::tests::ac_meta_006_s6_exif_reads_240_dpi ... ok
+test metadata::app13::tests::ac_meta_002_s6_block_has_resolution_and_thumbnail_but_no_iptc ... ok
+test metadata::xmp::tests::ac_meta_007_4_s5_loses_the_gain_map_description_and_keeps_the_rest ... ok
+test metadata::xmp::tests::ac_meta_007_4_s10_loses_has_extended_xmp_and_is_then_empty ... ok
+test metadata::xmp::tests::ac_meta_007_4_s3_loses_adobes_hdr_description_and_keeps_the_rest ... ok
+test metadata::exif::tests::ac_meta_007_s10_has_an_exif_thumbnail ... ok
+test metadata::exif::tests::ac_meta_007_s8_exif_parses ... ok
+test metadata::exif::tests::ac_meta_006_s10_rotated_has_orientation_6_and_gps ... ok
+test metadata::xmp::tests::ac_meta_003_2_s10_with_gps_loses_them_and_keeps_its_other_properties ... ok
+test metadata::xmp::tests::ac_meta_007_4_s8_loses_the_container_and_the_gain_map_description ... ok
+test hdr::peak::tests::measuring_is_done_in_bt2020 ... ok
+test hdr::peak::tests::measuring_a_flat_image_gives_its_value_and_says_measured ... ok
+test hdr::peak::tests::a_peak_below_sdr_white_is_reported_as_found ... ok
+test hdr::peak::tests::fully_transparent_pixels_are_not_measured ... ok
+test metadata::xmp::tests::merge_into_an_emptied_packet_gives_the_other_packet ... ok
+test hdr::peak::tests::measuring_ignores_the_brightest_tenth_of_a_percent ... ok
+test metadata::xmp::tests::merge_adds_the_properties_of_the_other_packet_and_keeps_its_own ... ok
+test metadata::xmp::tests::remove_schema_removes_every_property_of_the_schema_whatever_the_prefix ... ok
+test metadata::xmp::tests::remove_properties_handles_attributes_elements_prefixes_and_descriptions ... ok
+test metadata::xmp::tests::merge_lets_the_other_packet_win_a_clash ... ok
+test settings::tests::defaults ... ok
+test metadata::xmp::tests::serialise_writes_a_complete_packet ... ok
+test settings::tests::colours ... ok
+test sizing::tests::fill_anchors ... ok
+test settings::tests::errors_name_the_output_and_the_key ... ok
+test metadata::xmp::tests::set_property_adds_a_missing_property_with_its_namespace ... ok
+test metadata::xmp::tests::set_property_escapes_its_value ... ok
+test sizing::tests::rounds_halves_up ... ok
+test source::tests::sniffs_signatures ... ok
+test metadata::xmp::tests::unknown_content_round_trips_in_every_sample ... ok
+test jxl::tests::a_file_without_tone_mapping_fields_reads_none ... ok
+test jxl::tests::a_file_written_with_stonits_reads_that_value ... ok
+
+test result: ok. 93 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src\main.rs (target\debug\build\light-accretor/0044a770b2602cce\out\light_accretor-0044a770b2602cce.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\light-accretor-cli.rs (target\debug\build\light-accretor/66e34e0be606556c\out\light_accretor_cli-66e34e0be606556c.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\cli.rs (target\debug\build\light-accretor/a1e2ea4c63f58b5d\out\cli-a1e2ea4c63f58b5d.exe)
+
+running 29 tests
+test ac_cli_002_2_set_applies_to_every_output ... ok
+test ac_cli_005_1_the_profile_has_the_gain_map_sections ... ok
+test ac_cli_005_1_the_profile_has_the_hdr_sections ... ok
+test ac_cli_005_1_the_profile_has_the_metadata_section ... ok
+test ac_cli_001_1_version ... ok
+test ac_cli_005_1_the_check_makes_s6_with_iptc ... ok
+test ac_cli_001_2_usage_errors_exit_with_2 ... ok
+test ac_cli_003_2_a_bad_file_doesnt_stop_the_others ... ok
+test ac_cli_005_2_a_gain_map_in_an_sdr_jpeg_fails_the_tag_check ... ok
+test ac_cli_004_2_orientation_dpi_and_gps ... ok
+test ac_cli_004_the_gain_map_line_has_size_bands_and_headroom ... ok
+test ac_cli_003_3_results_are_overwritten ... ok
+test ac_cli_002_3_bad_settings_name_the_output_and_the_key ... ok
+test ac_cli_004_1_inspect_prints_the_recognised_encoding ... ok
+test ac_cli_004_peak_is_printed_with_its_origin ... ok
+test ac_cli_002_1_the_example_file ... ok
+test ac_cli_005_1_metadata_rows_pass_and_the_report_shows_what_they_carry ... ok
+test ac_cli_005_2_a_wrong_metadata_expectation_fails ... ok
+test ac_cli_005_1_making_gain_map_jpegs_pass_the_gain_map_class ... ok
+test ac_cli_005_2_a_wrong_reference_fails ... ok
+test ac_cli_005_1_pq_hlg_and_sdr_source_rows_pass ... ok
+test ac_cli_005_1_the_sdr_jpeg_rows_have_no_gain_map ... ok
+test ac_cli_005_2_an_untone_mapped_reference_fails_a_tone_mapped_result ... ok
+test ac_cli_005_1_tone_mapping_rows_pass_in_the_tone_mapped_class ... ok
+test ac_cli_005_1_gain_map_resizing_rows_pass ... ok
+test ac_cli_005_3_the_page_opens_from_the_folder ... ok
+test ac_cli_003_1_a_folder_adds_its_supported_files ... ok
+test ac_cli_005_1_gain_map_jpeg_source_rows_pass ... ok
+test ac_cli_005_1_check_passes has been running for over 60 seconds
+test ac_cli_005_1_check_passes ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 154.23s
+
+     Running tests\formats.rs (target\debug\build\light-accretor/c34c4ee0222faee5\out\formats-c34c4ee0222faee5.exe)
+
+running 42 tests
+test ac_fmt_001_4_other_loaders_are_blocked ... ok
+test ac_fmt_001_3_unsupported_files_say_why ... ok
+test ac_fmt_001_2_content_decides_not_the_extension ... ok
+test ac_fmt_005_7_too_large_for_webp ... ok
+test ac_fmt_001_5_only_the_first_frame_is_processed ... ok
+test ac_fmt_001_6_greyscale_and_cmyk_become_rgb ... ok
+test ac_fmt_001_7_a_truncated_file_is_damaged_and_writes_nothing ... ok
+test ac_fmt_002_2_without_its_profile_s1_is_sdr ... ok
+test ac_fmt_001_1_every_sample_opens_with_its_loader ... ok
+test ac_fmt_002_1_samples_are_recognised ... ok
+test ac_fmt_006_2_converted_primaries_carry_the_cores_profiles ... ok
+test ac_fmt_007_2_jpeg_flattens_onto_white ... ok
+test ac_fmt_003_4_prophoto_decodes_like_s6 ... ok
+test ac_fmt_007_3_jpeg_flattens_onto_the_background ... ok
+test ac_fmt_006_1_patches_clip_to_each_gamut ... ok
+test ac_fmt_003_3_davinci_wide_gamut_decodes_like_s4 ... ok
+test ac_fmt_008_5_unavailable_bit_depths_are_errors ... ok
+test ac_fmt_003_2_resolve_pngs_match_the_cores_own_decode ... ok
+test ac_fmt_008_7_out_of_range_settings_are_errors ... ok
+test ac_fmt_009_1_savers_get_the_tables_options ... ok
+test ac_fmt_006_4_hdr_with_srgb_primaries_becomes_bt2020 ... ok
+test ac_fmt_004_resolve_pngs_are_repaired ... ok
+test ac_fmt_005_4_display_p3_becomes_cicp_in_avif_and_jpeg_xl ... ok
+test own_profiles_decode_like_the_cores_colour_maths ... ok
+test ac_fmt_007_1_alpha_is_kept ... ok
+test ac_fmt_009_3_jpeg_chroma_subsampling_follows_the_quality ... ok
+test ac_fmt_003_5_float_pq_and_hlg_jpeg_xl_decode_exactly ... ok
+test ac_fmt_006_5_prophoto_keeps_its_profile_or_converts ... ok
+test ac_fmt_005_5_hdr_jpeg_xl_is_always_16_bit ... ok
+test ac_fmt_009_2_avif_matrix_coefficients ... ok
+test ac_fmt_005_6_an_sdr_jpeg_of_an_hdr_source_has_no_gain_map ... ok
+test ac_fmt_008_1_no_settings_means_the_defaults ... ok
+test ac_fmt_005_3_adobe_rgb_keeps_its_profile ... ok
+test ac_fmt_008_6_lower_effort_is_larger_and_faster ... ok
+test ac_fmt_008_2_lower_quality_is_smaller_and_worse ... ok
+test ac_fmt_008_4_auto_bit_depth ... ok
+test ac_fmt_003_1_pq_sources_match_the_cores_own_decode ... ok
+test ac_fmt_006_3_davinci_wide_gamut_becomes_bt2020 ... ok
+test ac_fmt_008_3_lossless_is_lossless_whatever_the_quality ... ok
+test ac_fmt_005_2_sdr_references_carry_their_tags_and_pass ... ok
+test ac_fmt_005_1_hdr_references_carry_cicp_and_pass ... ok
+test ac_fmt_005_8_the_srgb_profile_can_be_left_out ... ok
+
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.48s
+
+     Running tests\hdr\main.rs (target\debug\build\light-accretor/c70c5973cf756bd4\out\hdr-c70c5973cf756bd4.exe)
+
+running 56 tests
+test gain_map_sources::gain_map_weight_is_1_when_the_capacity_has_no_range ... ok
+test gain_map_sources::gain_map_weight_is_0_at_sdr_1_at_full_boost_half_halfway ... ok
+test gain_map_sources::gain_map_weight_follows_the_real_metadata_of_s5_and_s8 ... ok
+test gain_map_sources::ac_hdr_007_2_an_sdr_jpeg_result_has_no_gain_map_and_no_hdrgm_xmp ... ok
+test making_gain_maps::ac_hdr_004_5_transparency_is_flattened_onto_the_background ... ok
+test gain_map_sources::a_gain_map_jpeg_opens_again_after_its_pixels_were_decoded ... ok
+test results::ac_hdr_001_3_a_choice_the_format_lacks_is_an_error_naming_the_choices ... ok
+test making_gain_maps::ac_hdr_004_4_the_primaries_setting_does_not_change_the_base_image ... ok
+test making_gain_maps::ac_hdr_001_1_s3_as_jpeg_is_a_gain_map_jpeg ... ok
+test gain_map_sources::ac_hdr_005_1_gain_map_application_matches_uhdr2scrgb_on_s5 ... ok
+test gain_map_sources::ac_hdr_006_2_the_gain_map_keeps_its_bands_size_and_boost ... ok
+test results::ac_hdr_002_3_hlg_clips_above_1000_nits_and_pq_clips_nothing ... ok
+test results::ac_hdr_002_2_hlg_to_pq_is_exact ... ok
+test making_gain_maps::ac_hdr_004_2_the_references_hdr_renditions_pass_the_gain_map_check ... ok
+test results::ac_hdr_002_4_the_sources_content_light_level_is_never_copied ... ok
+test tone_mapping::ac_hdr_003_1_a_peak_below_sdr_white_counts_as_sdr_white ... ok
+test gain_map_sources::ac_hdr_005_1_gain_map_application_matches_uhdr2scrgb_on_s8 ... ok
+test tone_mapping::ac_hdr_003_1_identity_below_the_knee ... ok
+test tone_mapping::ac_hdr_003_1_rises_monotonically ... ok
+test tone_mapping::ac_hdr_003_1_matches_the_reference ... ok
+test tone_mapping::ac_hdr_003_1_slope_1_at_the_knee ... ok
+test tone_mapping::ac_hdr_003_1_the_curve_matches_the_table ... ok
+test tone_mapping::ac_hdr_003_1_the_peak_maps_to_sdr_white ... ok
+test tone_mapping::ac_hdr_003_1_the_reference_matches_the_table ... ok
+test tone_mapping::ac_hdr_003_2_follows_the_reference_on_a_buffer ... ok
+test tone_mapping::ac_hdr_003_2_does_not_clip ... ok
+test tone_mapping::ac_hdr_003_3_the_peak_is_the_files_content_light_level ... ok
+test tone_mapping::ac_hdr_003_2_ratios_are_kept ... ok
+test tone_mapping::ac_hdr_001_1_an_hdr_source_gives_an_sdr_result_as_webp ... ok
+test results::ac_hdr_001_1_an_hdr_source_gives_hlg_results_by_default ... ok
+test tone_mapping::ac_hdr_003_3_the_ramps_peak_is_9_96 ... ok
+test tone_mapping::ac_hdr_003_3_the_peak_is_the_jpeg_xl_intensity_target ... ok
+test tone_mapping::ac_hdr_002_4_an_sdr_result_of_an_hdr_source_has_no_content_light_level ... ok
+test tone_mapping::ac_hdr_003_7_a_knee_outside_its_range_or_step_is_an_error ... ok
+test tone_mapping::ac_hdr_003_7_the_ends_of_the_range_and_its_steps_are_accepted ... ok
+test tone_mapping::ac_hdr_003_3_without_light_levels_the_peak_is_measured_in_bt2020 ... ok
+test tone_mapping::ac_hdr_003_7_the_error_stops_the_result ... ok
+test tone_mapping::ac_hdr_003_an_sdr_result_keeps_the_hdr_sources_srgb_primaries ... ok
+test results::ac_hdr_002_4_png_and_avif_get_their_own_content_light_level ... ok
+test gain_map_sources::ac_hdr_006_1_s5_and_s8_as_gain_map_jpegs_at_their_own_size_keep_their_gain_map ... ok
+test tone_mapping::ac_hdr_003_6_a_lower_knee_darkens_only_the_highlights ... ok
+test gain_map_sources::ac_hdr_007_1_sdr_png_results_match_the_base_image ... ok
+test results::ac_hdr_002_5_the_jpeg_xl_intensity_target_follows_the_transfer_function ... ok
+test results::ac_hdr_002_1_pq_to_hlg_is_exact_after_clipping_at_1000_nits ... ok
+test results::ac_hdr_002_4_an_sdr_result_of_an_sdr_source_has_no_content_light_level ... ok
+test results::ac_hdr_001_2_an_sdr_source_gives_sdr_results_by_default ... ok
+test tone_mapping::ac_hdr_003_5_tone_mapping_does_not_darken_the_picture ... ok
+test making_gain_maps::ac_hdr_004_1_the_gain_map_has_3_bands_at_the_images_size ... ok
+test making_gain_maps::ac_hdr_004_1_the_capacity_is_the_largest_boost_and_not_the_default ... ok
+test making_gain_maps::ac_hdr_004_1_the_base_image_carries_the_cores_display_p3_profile ... ok
+test gain_map_sources::ac_hdr_005_3_s8_as_lossless_12_bit_hlg_avif_matches_the_rendition_clipped_at_1000_nits ... ok
+test tone_mapping::ac_hdr_003_4_sdr_results_match_the_source_tone_mapped_by_the_reference ... ok
+test gain_map_sources::ac_hdr_005_2_s5_and_s8_as_lossless_pq_jpeg_xl_are_exact_and_peak_where_the_boost_says ... ok
+test making_gain_maps::ac_hdr_004_3_the_base_images_pass_the_tone_mapped_check ... ok
+test making_gain_maps::ac_hdr_004_2_the_samples_hdr_renditions_pass_the_gain_map_check ... ok
+test gain_map_sources::ac_hdr_005_4_no_pq_or_hlg_result_carries_a_gain_map ... ok
+
+test result: ok. 56 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.16s
+
+     Running tests\libvips_smoke.rs (target\debug\build\light-accretor/b5a87da3b178e88d\out\libvips_smoke-b5a87da3b178e88d.exe)
+
+running 7 tests
+test ac_rel_001_3_libvips_is_the_pinned_version ... ok
+test ac_rel_001_3_jpeg_round_trip ... ok
+test ac_rel_001_3_webp_round_trip ... ok
+test ac_rel_001_3_png_round_trip ... ok
+test ac_rel_001_3_gain_map_jpeg_round_trip ... ok
+test ac_rel_001_3_avif_round_trip ... ok
+test ac_rel_001_3_jpeg_xl_round_trip ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\metadata.rs (target\debug\build\light-accretor/47407352e786fdcb\out\metadata-47407352e786fdcb.exe)
+
+running 35 tests
+test ac_meta_002_3_keep_all_with_dpi_300_leaves_no_240_dpi ... ok
+test ac_meta_006_5_a_dpi_out_of_range_is_an_error_that_names_the_setting ... ok
+test ac_meta_001_1_no_setting_behaves_as_keep_all_but_gps ... ok
+test ac_meta_004_3_remove_all_of_a_source_without_dpi_has_no_exif ... ok
+test ac_meta_006_4_the_core_reads_the_dpi_it_wrote_in_webp_and_avif ... ok
+test ac_meta_004_2_remove_all_keeps_only_the_resolution_in_exif ... ok
+test ac_meta_002_2_keep_all_keeps_iptc_in_jpeg_without_the_photoshop_resolution ... ok
+test ac_meta_008_1_s5_as_a_gain_map_jpeg_has_one_xmp_packet_with_its_document_id ... ok
+test ac_meta_008_2_s5_as_an_sdr_result_without_the_rendition_keeps_its_document_id ... ok
+test ac_meta_004_1_remove_all_leaves_no_gps_xmp_iptc_or_camera ... ok
+test ac_meta_002_1_keep_all_keeps_exif_gps_make_model_date_and_xmp ... ok
+test ac_meta_004_4_remove_all_keeps_the_colour_metadata ... ok
+test ac_meta_008_3_s7_as_a_gain_map_jpeg_has_its_creator_tool_or_no_xmp ... ok
+test ac_meta_008_2_s5_as_avif_keeps_its_document_id ... ok
+test ac_meta_008_4_the_xmp_is_written_by_the_core_as_the_only_segment_before_mpf ... ok
+test req_meta_008_only_a_gain_map_jpeg_source_has_its_xmp_read_from_the_file ... ok
+test ac_meta_006_1_an_empty_dpi_keeps_the_sources ... ok
+test ac_meta_007_5_xmp_loses_the_sources_size_and_resolution ... ok
+test ac_meta_005_3_a_fit_applies_to_the_upright_size ... ok
+test ac_meta_007_2_exif_pixel_dimensions_are_the_results ... ok
+test ac_meta_003_3_keep_all_but_gps_removes_gps_nested_in_locations ... ok
+test ac_meta_007_3_exif_colour_space_follows_the_primaries ... ok
+test req_meta_006_the_source_dpi_is_read_from_each_format ... ok
+test ac_meta_008_6_the_mpf_data_matches_the_file ... ok
+test ac_meta_003_2_keep_all_but_gps_removes_the_gps_properties_of_xmp ... ok
+test ac_meta_003_1_keep_all_but_gps_has_no_gps_and_keeps_the_camera ... ok
+test ac_meta_008_5_xmp_over_64_kb_is_dropped_from_jpegs_and_kept_whole_in_a_png ... ok
+test ac_meta_005_2_orientation_is_1_in_exif_the_codestream_and_avif ... ok
+test ac_meta_006_3_no_dpi_gives_72_in_a_png_and_no_exif_resolution_elsewhere ... ok
+test ac_meta_005_2_kept_xmp_orientation_is_1 ... ok
+test ac_meta_006_2_dpi_300_is_in_every_result_and_changes_no_pixels ... ok
+test ac_meta_007_4_stale_xmp_is_removed ... ok
+test ac_meta_001_2_every_preset_and_format_give_the_kinds_of_the_table ... ok
+test ac_meta_007_1_no_result_has_a_thumbnail ... ok
+test ac_meta_005_1_s10_rotated_is_upright_and_matches_s10_turned_clockwise ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.64s
+
+     Running tests\scratch.rs (target\debug\build\light-accretor/6d559186c36c0bf3\out\scratch-6d559186c36c0bf3.exe)
+
+running 2 tests
+test scratch_todo ... FAILED
+test scratch_assertion ... FAILED
+
+failures:
+
+---- scratch_todo stdout ----
+
+thread 'scratch_todo' (4684) panicked at tests\scratch.rs:8:5:
+not yet implemented
+
+---- scratch_assertion stdout ----
+
+thread 'scratch_assertion' (42540) panicked at tests\scratch.rs:3:5:
+assertion `left == right` failed: scratch sum is wrong
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    scratch_assertion
+    scratch_todo
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p light-accretor --test scratch`
+     Running tests\sizing.rs (target\debug\build\light-accretor/7ba35f1cba2c7d27\out\sizing-7ba35f1cba2c7d27.exe)
+
+running 18 tests
+test ac_size_002_3_never_enlarges_a_fill ... ok
+test ac_size_001_2_bad_fits_are_errors_and_write_nothing ... ok
+test ac_size_005_1_transparent_colour_doesnt_bleed ... ok
+test ac_size_004_1_highlights_survive_without_rings ... ok
+test ac_size_004_4_resizing_pq_values_would_lose_brightness ... ok
+test ac_size_002_1_result_sizes ... ok
+test ac_size_004_2_fine_detail_keeps_its_brightness ... ok
+test ac_size_005_2_s14_keeps_its_alpha_shape ... ok
+test ac_size_003_1_horizontal_anchors ... ok
+test ac_size_003_2_vertical_anchors ... ok
+test ac_size_003_3_the_uncropped_side_doesnt_matter ... ok
+test ac_size_006_1_gain_map_jpegs_are_resized_with_their_gain_maps ... ok
+test ac_size_006_4_other_results_of_a_gain_map_jpeg_resize_its_rendition_with_mitchell ... ok
+test ac_size_004_3_s7_keeps_its_highlights ... ok
+test ac_size_006_3_a_filled_gain_map_jpeg_is_cropped_with_its_gain_map ... ok
+test ac_size_006_2_the_hdr_rendition_of_a_resized_gain_map_jpeg_matches_the_sources_resized ... ok
+test ac_size_001_1_no_fit_keeps_the_size ... ok
+test ac_size_002_2_no_resampling_at_scale_1 ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.83s
+
+     Running unittests src\main.rs (target\debug\build\xtask/f69d0391f766c177\out\xtask-f69d0391f766c177.exe)
+
+running 10 tests
+test pins::tests::ac_rel_002_1_a_source_without_a_sha256_fails ... ok
+test pins::tests::ac_rel_002_2_a_differing_version_fails ... ok
+test version::tests::ac_rel_005_1_agreeing_carriers_pass ... ok
+test pins::tests::ac_rel_002_2_a_library_on_one_side_only_fails ... ok
+test version::tests::ac_rel_005_1_reads_each_carrier_in_its_form ... ok
+test pins::tests::ac_rel_002_2_matching_versions_pass ... ok
+test version::tests::ac_rel_005_2_a_carrier_without_a_version_fails ... ok
+test version::tests::ac_rel_005_2_a_disagreeing_carrier_fails ... ok
+test pins::tests::ac_rel_002_2_the_repository_passes ... ok
+test version::tests::ac_rel_005_1_the_repository_passes ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests light_accretor
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 1 target failed:
+    `-p light-accretor --test scratch`

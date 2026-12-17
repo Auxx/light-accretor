@@ -1,0 +1,78 @@
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.09s
+     Running tests\scratch.rs (target\debug\build\light-accretor/6d559186c36c0bf3\out\scratch-6d559186c36c0bf3.exe)
+
+running 5 tests
+test scratch_ignored ... ignored
+test scratch_assertion ... FAILED
+test scratch_other ... FAILED
+test scratch_src_panic ... FAILED
+test scratch_todo ... FAILED
+
+failures:
+
+---- scratch_assertion stdout ----
+
+thread 'scratch_assertion' (27660) panicked at tests\scratch.rs:15:5:
+assertion `left == right` failed: scratch sum is wrong
+line two
+line three
+line four
+line five
+line six
+line seven
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- scratch_other stdout ----
+
+thread 'scratch_other' (17556) panicked at tests\scratch.rs:31:14:
+index out of bounds: the len is 0 but the index is 3
+
+---- scratch_src_panic stdout ----
+
+thread 'scratch_src_panic' (34072) panicked at src\sizing.rs:266:9:
+scratch boom in src
+second line
+
+---- scratch_todo stdout ----
+
+thread 'scratch_todo' (31572) panicked at tests\scratch.rs:20:5:
+not yet implemented
+
+
+failures:
+    scratch_assertion
+    scratch_other
+    scratch_src_panic
+    scratch_todo
+
+test result: FAILED. 0 passed; 4 failed; 1 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test scratch`
+     Running tests\sizing.rs (target\debug\build\light-accretor/7ba35f1cba2c7d27\out\sizing-7ba35f1cba2c7d27.exe)
+
+running 18 tests
+test ac_size_002_3_never_enlarges_a_fill ... ok
+test ac_size_001_2_bad_fits_are_errors_and_write_nothing ... ok
+test ac_size_005_1_transparent_colour_doesnt_bleed ... ok
+test ac_size_004_1_highlights_survive_without_rings ... ok
+test ac_size_004_4_resizing_pq_values_would_lose_brightness ... ok
+test ac_size_004_2_fine_detail_keeps_its_brightness ... ok
+test ac_size_002_1_result_sizes ... ok
+test ac_size_005_2_s14_keeps_its_alpha_shape ... ok
+test ac_size_003_1_horizontal_anchors ... ok
+test ac_size_003_2_vertical_anchors ... ok
+test ac_size_003_3_the_uncropped_side_doesnt_matter ... ok
+test ac_size_006_1_gain_map_jpegs_are_resized_with_their_gain_maps ... ok
+test ac_size_006_4_other_results_of_a_gain_map_jpeg_resize_its_rendition_with_mitchell ... ok
+test ac_size_004_3_s7_keeps_its_highlights ... ok
+test ac_size_006_3_a_filled_gain_map_jpeg_is_cropped_with_its_gain_map ... ok
+test ac_size_006_2_the_hdr_rendition_of_a_resized_gain_map_jpeg_matches_the_sources_resized ... ok
+test ac_size_001_1_no_fit_keeps_the_size ... ok
+test ac_size_002_2_no_resampling_at_scale_1 ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.89s
+
+error: 1 target failed:
+    `--test scratch`
