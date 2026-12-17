@@ -1,6 +1,6 @@
 # Developer tools in xtask
 
-> Status: **In progress** (tasks 5 of 6)
+> Status: **In progress** (tasks 6 of 6)
 > Roadmap: none; tooling outside the [MVP](2026-12-16-mvp-roadmap.md),
 > which can run beside its next steps. Starts when the pull request with
 > this plan is merged.
@@ -283,3 +283,31 @@ that `--kill` stops only the first, then stop the others themselves.
 - **Next: wave 3** (Task 3, `fedora.rs`), then the wrap-up. Task 3 can run
   its tests on Windows through `cargo xtask test`, and calls `cargo xtask
   test` in Fedora; `fedora::command()`'s strings are already filled.
+
+### Wave 3 (2026-12-17): Task 3 done
+
+- **Task 3** (`fedora.rs`). The pure functions `wsl_path`, `quote`,
+  `script`, `windows_warning`, `outcome_of` and `check_platform`. The run
+  is one `wsl -d <distro> --exec bash -c <script>` call. The script refuses
+  a dirty Fedora checkout, and refuses a branch that isn't an ancestor of
+  the fetched commit, before it switches or merges. `test::parse_args` is
+  now `pub(crate)`, so a wrong command line is exit 2 on Windows too.
+  _(My calls.)_ The script's exit codes are 3 (Fedora checkout dirty), 4
+  (can't fast-forward) and 5 (`cd` or fetch failed, or `FETCH_HEAD` isn't
+  the Windows `HEAD`). Otherwise the code is `cargo xtask test`'s own,
+  through `exec`. A missing branch is created from `FETCH_HEAD`. The
+  Windows path is `ctx.root`'s, so a worktree is fetched from. No test
+  changed after red.
+- **A real run** of `cargo xtask fedora --test sizing` fast-forwarded the
+  Fedora checkout from c04e87b to 81db61d, warned about the uncommitted
+  changes on Windows (004.3), printed the commit and the summary (18
+  passed), and exited with 0. That covers 004.1, 004.3 and 004.4; 004.2
+  (a dirty Fedora checkout) is still to be checked for real.
+- **Checks.** `cargo xtask test --full` passes (tests in 215 s);
+  `plan check` on this plan finds 37 criteria, every one with a test or
+  checked another way; `doc-ids` finds no error.
+- **Next: the wrap-up**, in a fresh session. The real 004.2 run, 002.5's
+  `--full` without a rebuild afterwards, 007.1 run by the owner, the skill,
+  the line in `implementer.md`, `implementation.md`'s commands, the full
+  checks on Fedora through `cargo xtask fedora --full`, and removing
+  `#![allow(dead_code)]` from `main.rs`.
