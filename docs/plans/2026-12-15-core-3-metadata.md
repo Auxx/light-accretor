@@ -1,6 +1,6 @@
 # Core, part 3: Metadata
 
-> Status: **In progress** (tasks 4 of 6); approved (owner, 2026-12-16)
+> Status: **In progress** (tasks 5 of 6); approved (owner, 2026-12-16)
 > Roadmap: [MVP](2026-12-16-mvp-roadmap.md), part C, after [part 2b](2026-12-16-core-2b-gain-maps.md).
 > Starts when part 2b is merged (REQ-META-008 needs gain map JPEGs).
 
@@ -254,3 +254,19 @@ both; MVP status for area 4 and step 2 marked done; the report.
   green, and the first two fail without `autorot`.
 - Test times after Task 4: `metadata` 26 s; the `check` test 160 s; whole
   workspace 238 s.
+- Task 5: `uhdrsave` (libultrahdr 2.0.2) writes no XMP at all; the gain
+  map's parameters are only in the gain map image's ISO 21496-1 APP2. The
+  pinned Linux libvips is built with 2.0.2 too (1.4.0 is only Fedora's
+  system package), so the plan's "Fedora (1.4.0)" was wrong. Owner
+  decision (2026-12-17): the core writes no `hdrgm` XMP; a gain map JPEG's
+  XMP is the kept XMP alone, none with Remove all (REQ-META-008, AC-META-008.1
+  and 008.3 changed before red). The core inserts it as one APP1 in the
+  base image after APP0 and EXIF, before MPF, replacing any there. A packet
+  over 65504 bytes is an `Error::NotSupported` for now; no sample comes
+  close. _(My call, until the owner decides.)_
+- Task 5: AC-META-008.2 first passed by accident (the HDR rendition left
+  `xmp-data` on libvips' cached image of S5); a case that writes an SDR
+  result first from a fresh copy of S5 failed first and now passes. The
+  orchestrator replaced two raw NUL bytes in `jpeg.rs`'s source with `\0`.
+  `ac_fmt_008_6` (timing) failed once under the full suite again and passed
+  on its own.

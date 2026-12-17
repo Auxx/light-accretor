@@ -6,10 +6,8 @@
 //! which has none (REQ-META-001's table, AC-META-004.2); without a DPI they
 //! have none (AC-META-004.3).
 //!
-//! What other tasks of part 3 add:
-//! - Task 5: XMP read from gain map JPEG sources and written into gain map
-//!   JPEG results (REQ-META-008). Until then a gain map JPEG result's XMP is
-//!   not tested.
+//! A gain map JPEG result's XMP is the kept, cleaned XMP alone, in one APP1
+//! segment of its base image; the core writes no `hdrgm` XMP (REQ-META-008).
 
 mod common;
 
@@ -48,6 +46,7 @@ const PRESETS: [Metadata; 3] = [
 const SMALL: Fit = Fit::LongEdge(400);
 
 const S3: &str = "lr/sample.avif";
+const S5: &str = "lr/sample.jpg";
 const S6: &str = "lr/sample-sdr.jpg";
 const S7: &str = "fh.png";
 const S8: &str = "android.jpg";
@@ -244,7 +243,13 @@ impl Back {
     }
 
     fn xmp(&self) -> Option<Xmp> {
-        let blob = vips::blob(&self.image, "xmp-data")?;
+        // `uhdrload` drops a gain map JPEG's XMP (LV-9): read the base image.
+        let blob = if self.format == Format::Jpeg {
+            let base = VipsImage::jpegload_buffer(&self.bytes).expect("the base image loads");
+            vips::blob(&base, "xmp-data")?
+        } else {
+            vips::blob(&self.image, "xmp-data")?
+        };
         Some(Xmp::parse(&blob).expect("the result's XMP parses"))
     }
 
@@ -493,8 +498,6 @@ struct Sample {
     /// An XMP property that survives the cleaning.
     xmp_property: Option<(&'static str, &'static str)>,
     iptc: bool,
-    /// Its JPEG result is a gain map JPEG (XMP: Task 5).
-    gain_map_jpeg: bool,
 }
 
 #[test]
@@ -507,7 +510,6 @@ fn ac_meta_001_2_every_preset_and_format_give_the_kinds_of_the_table() {
             gps: true,
             xmp_property: Some((GCAMERA, "shot_log_data")),
             iptc: false,
-            gain_map_jpeg: false,
         },
         Sample {
             name: "S6 with IPTC",
@@ -516,7 +518,6 @@ fn ac_meta_001_2_every_preset_and_format_give_the_kinds_of_the_table() {
             gps: false,
             xmp_property: Some((xmp::XMP_MM, "DocumentID")),
             iptc: true,
-            gain_map_jpeg: false,
         },
         Sample {
             name: "S7",
@@ -525,7 +526,6 @@ fn ac_meta_001_2_every_preset_and_format_give_the_kinds_of_the_table() {
             gps: false,
             xmp_property: Some((xmp::XMP, "CreatorTool")),
             iptc: false,
-            gain_map_jpeg: true,
         },
     ];
     for s in &samples {
@@ -571,20 +571,18 @@ fn ac_meta_001_2_every_preset_and_format_give_the_kinds_of_the_table() {
                 }
 
                 // XMP.
-                let xmp_checked = !(s.gain_map_jpeg && format == Format::Jpeg);
-                if xmp_checked {
-                    match (keeps, s.xmp_property, back.xmp()) {
-                        (true, Some((ns, name)), Some(x)) => assert_eq!(
-                            x.get_property(ns, name),
-                            Xmp::parse(&s.loaded.blob("xmp-data").unwrap())
-                                .unwrap()
-                                .get_property(ns, name),
-                            "{what}: XMP {name}"
-                        ),
-                        (true, Some(_), None) => panic!("{what}: no XMP"),
-                        (false, _, x) => assert!(x.is_none(), "{what}: has XMP"),
-                        (true, None, _) => {}
-                    }
+                // (S7's JPEG is a gain map JPEG: REQ-META-008.)
+                match (keeps, s.xmp_property, back.xmp()) {
+                    (true, Some((ns, name)), Some(x)) => assert_eq!(
+                        x.get_property(ns, name),
+                        Xmp::parse(&s.loaded.blob("xmp-data").unwrap())
+                            .unwrap()
+                            .get_property(ns, name),
+                        "{what}: XMP {name}"
+                    ),
+                    (true, Some(_), None) => panic!("{what}: no XMP"),
+                    (false, _, x) => assert!(x.is_none(), "{what}: has XMP"),
+                    (true, None, _) => {}
                 }
 
                 // IPTC: only JPEG results with a Keep preset.
@@ -957,10 +955,22 @@ fn assert_no_stale_xmp(what: &str, back: &Back, schemas: &[&str]) {
 
 #[test]
 fn ac_meta_007_4_stale_xmp_is_removed() {
-    // S8 as PNG and AVIF (its XMP is read from the file with `jpegload`,
-    // which Task 5 does; until then it has none to remove).
+    // S8, a gain map JPEG: its XMP has the gain map's (`hdrgm`) and Google's
+    // container (`GContainer`) properties, read from the file with `jpegload`
+    // (LV-9). No result has them: its gain map JPEG result has none of its
+    // own either (REQ-META-008).
     let s8 = Loaded::open(S8);
-    for format in [Format::Png, Format::Avif] {
+    let source = vips::blob(
+        &VipsImage::jpegload(s8.source.path.to_str().unwrap()).unwrap(),
+        "xmp-data",
+    )
+    .expect("S8's file has XMP");
+    let source = String::from_utf8_lossy(&source).into_owned();
+    assert!(
+        source.contains(xmp::HDRGM) && source.contains(xmp::GCONTAINER),
+        "S8's XMP has the gain map's and the container's properties"
+    );
+    for format in [Format::Png, Format::Avif, Format::Jpeg] {
         let back = s8.result(&out(format, Metadata::KeepAll, SMALL));
         assert_no_stale_xmp(&back.what("S8"), &back, &STALE[..3]);
     }
@@ -1432,5 +1442,204 @@ fn ac_meta_006_5_a_dpi_out_of_range_is_an_error_that_names_the_setting() {
         let mut o = out(Format::Jpeg, Metadata::KeepAll, SMALL);
         o.dpi = Some(fine);
         assert!(o.validate().is_ok(), "DPI {fine}");
+    }
+}
+
+// ---------------------------------------------------------------- REQ-META-008
+
+/// The segments (marker, payload) of each JPEG in `bytes`, up to its scan: a
+/// gain map JPEG has two, the base image and the gain map image.
+type Segment = (u8, Vec<u8>);
+
+fn jpeg_images(bytes: &[u8]) -> Vec<Vec<Segment>> {
+    let mut images = Vec::new();
+    let mut at = 0;
+    while bytes.get(at..at + 2) == Some(&[0xFF, 0xD8]) {
+        let mut segments = Vec::new();
+        at += 2;
+        loop {
+            let marker = bytes[at + 1];
+            let len = usize::from(u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]));
+            segments.push((marker, bytes[at + 4..at + 2 + len].to_vec()));
+            at += 2 + len;
+            if marker == 0xDA {
+                break;
+            }
+        }
+        // The scan's entropy data has no 0xFF but stuffed (0xFF 0x00) or
+        // restart markers: the first 0xFF 0xD9 is the end of the image.
+        while bytes[at..at + 2] != [0xFF, 0xD9] {
+            at += 1;
+        }
+        at += 2;
+        images.push(segments);
+    }
+    images
+}
+
+fn is_xmp_segment(segment: &Segment) -> bool {
+    segment.0 == 0xE1 && segment.1.starts_with(b"http://ns.adobe.com/xap/1.0/\0")
+}
+
+/// The result is one gain map JPEG, with exactly `xmp` XMP segments: in its
+/// base image, before the MPF segment (so that the gain map's offset holds),
+/// and none in the gain map image.
+fn assert_xmp_segments(what: &str, bytes: &[u8], xmp: usize) {
+    let images = jpeg_images(bytes);
+    assert_eq!(images.len(), 2, "{what}: a base image and a gain map image");
+    let count = |image: &Vec<Segment>| image.iter().filter(|s| is_xmp_segment(s)).count();
+    assert_eq!(
+        count(&images[0]),
+        xmp,
+        "{what}: XMP segments in the base image"
+    );
+    assert_eq!(count(&images[1]), 0, "{what}: XMP in the gain map image");
+    if xmp > 0 {
+        let xmp_at = images[0].iter().position(is_xmp_segment).unwrap();
+        let mpf_at = images[0]
+            .iter()
+            .position(|s| s.0 == 0xE2 && s.1.starts_with(b"MPF\0"))
+            .expect("an MPF segment");
+        assert!(xmp_at < mpf_at, "{what}: the XMP segment is after MPF");
+    }
+}
+
+/// The result loads with its gain map, as large as the image.
+fn assert_loads_with_gain_map(what: &str, bytes: &[u8], size: (u32, u32)) {
+    let image = VipsImage::uhdrload_buffer(bytes)
+        .unwrap_or_else(|e| panic!("{what}: doesn't load as a gain map JPEG: {e}"));
+    assert_eq!(
+        (image.get_width() as u32, image.get_height() as u32),
+        size,
+        "{what}: its size"
+    );
+    let map = image
+        .get_gainmap()
+        .unwrap_or_else(|| panic!("{what}: no gain map"));
+    assert_eq!(
+        (map.get_width(), map.get_height()),
+        (image.get_width(), image.get_height()),
+        "{what}: gain map size"
+    );
+}
+
+fn no_hdrgm(what: &str, x: &Xmp) {
+    let text = String::from_utf8_lossy(&x.serialise()).into_owned();
+    assert!(
+        !text.contains(xmp::HDRGM) && !text.contains("hdrgm:"),
+        "{what}: has hdrgm properties"
+    );
+}
+
+/// A gain map JPEG source's XMP, read from its file with `jpegload`.
+fn file_xmp(source: &Source) -> Xmp {
+    let image = VipsImage::jpegload(source.path.to_str().unwrap()).expect("the file loads");
+    Xmp::parse(&vips::blob(&image, "xmp-data").expect("the file has XMP")).expect("it parses")
+}
+
+#[test]
+fn ac_meta_008_1_s5_as_a_gain_map_jpeg_has_one_xmp_packet_with_its_document_id() {
+    let s5 = Loaded::open(S5);
+    assert!(s5.source.encoding.gain_map, "S5 is a gain map JPEG");
+    let source = file_xmp(&s5.source);
+    let id = source.get_property(xmp::XMP_MM, "DocumentID");
+    assert!(id.is_some(), "S5's XMP has a DocumentID");
+    assert!(
+        String::from_utf8_lossy(&source.serialise()).contains(xmp::HDRGM),
+        "S5's own XMP has hdrgm properties, which the result doesn't"
+    );
+    let (bytes, resolved, size) = s5.encode(&out(Format::Jpeg, Metadata::KeepAll, SMALL));
+    assert!(resolved.gain_map, "the result is a gain map JPEG");
+    assert_xmp_segments("S5 as a gain map JPEG", &bytes, 1);
+    let back = Back::new(bytes.clone(), Format::Jpeg);
+    let x = back.xmp().expect("the result has XMP");
+    assert_eq!(x.get_property(xmp::XMP_MM, "DocumentID"), id);
+    no_hdrgm("S5 as a gain map JPEG", &x);
+    assert_loads_with_gain_map("S5 as a gain map JPEG", &bytes, size);
+}
+
+#[test]
+fn ac_meta_008_2_s5_as_avif_keeps_its_document_id() {
+    let s5 = Loaded::open(S5);
+    assert!(
+        !vips::has(&s5.source.image, "xmp-data"),
+        "`uhdrload` drops S5's XMP (LV-9)"
+    );
+    let id = file_xmp(&s5.source).get_property(xmp::XMP_MM, "DocumentID");
+    assert!(id.is_some(), "S5's file has a DocumentID");
+    let back = s5.result(&out(Format::Avif, Metadata::KeepAll, SMALL));
+    let x = back.xmp().expect("S5 as AVIF has XMP");
+    assert_eq!(x.get_property(xmp::XMP_MM, "DocumentID"), id);
+    no_hdrgm("S5 as AVIF", &x);
+}
+
+#[test]
+fn ac_meta_008_2_s5_as_an_sdr_result_without_the_rendition_keeps_its_document_id() {
+    // A copy under a new name, so that libvips' cache holds no earlier decode,
+    // and the first result is made from the base image (`hdr = sdr`), not the
+    // HDR rendition: nothing has loaded the file's XMP by the time the result
+    // is made unless the core reads it itself.
+    let bytes = std::fs::read(sample(S5)).expect("S5 is read");
+    let (source, _dir) = fixture(&bytes, "s5-copy.jpg");
+    let id = file_xmp(&source).get_property(xmp::XMP_MM, "DocumentID");
+    assert!(id.is_some(), "S5's file has a DocumentID");
+    let s5 = Loaded::new(source, Some(_dir));
+    assert!(
+        !vips::has(&s5.source.image, "xmp-data"),
+        "no XMP yet (LV-9)"
+    );
+    for format in [Format::Png, Format::Avif] {
+        let mut o = out(format, Metadata::KeepAll, SMALL);
+        o.hdr = Some(HdrHandling::Sdr);
+        let back = s5.result(&o);
+        let x = back
+            .xmp()
+            .unwrap_or_else(|| panic!("S5 as an SDR {format}: no XMP"));
+        assert_eq!(x.get_property(xmp::XMP_MM, "DocumentID"), id, "{format}");
+        no_hdrgm(&format!("S5 as an SDR {format}"), &x);
+    }
+}
+
+#[test]
+fn ac_meta_008_3_s7_as_a_gain_map_jpeg_has_its_creator_tool_or_no_xmp() {
+    let s7 = Loaded::open(S7);
+    let tool = Xmp::parse(&s7.blob("xmp-data").unwrap())
+        .unwrap()
+        .get_property(xmp::XMP, "CreatorTool");
+    assert_eq!(tool.as_deref(), Some("HDRFrame"), "S7's creator tool");
+
+    let (bytes, resolved, size) = s7.encode(&out(Format::Jpeg, Metadata::KeepAll, SMALL));
+    assert!(resolved.gain_map, "the result is a gain map JPEG");
+    assert_xmp_segments("S7 with Keep all", &bytes, 1);
+    let x = Back::new(bytes.clone(), Format::Jpeg).xmp().expect("XMP");
+    assert_eq!(x.get_property(xmp::XMP, "CreatorTool"), tool);
+    no_hdrgm("S7 with Keep all", &x);
+    assert_loads_with_gain_map("S7 with Keep all", &bytes, size);
+
+    let (bytes, _, size) = s7.encode(&out(Format::Jpeg, Metadata::RemoveAll, SMALL));
+    assert_xmp_segments("S7 with Remove all", &bytes, 0);
+    assert_loads_with_gain_map("S7 with Remove all", &bytes, size);
+}
+
+#[test]
+fn ac_meta_008_4_the_xmp_is_written_by_the_core_as_the_only_segment_before_mpf() {
+    // On libultrahdr 2.0.2 the file has no XMP of its own (LV-21), on 1.4.0 it
+    // keeps an attached one: either way the result has exactly one XMP
+    // segment, with the kept properties alone, from a gain map JPEG source
+    // (resized together with its gain map) and from an HDR source.
+    for (file, property) in [
+        (S5, (xmp::XMP_MM, "DocumentID")),
+        (S7, (xmp::XMP, "CreatorTool")),
+    ] {
+        let s = Loaded::open(file);
+        for preset in [Metadata::KeepAll, Metadata::KeepAllButGps] {
+            let (bytes, resolved, size) = s.encode(&out(Format::Jpeg, preset, SMALL));
+            let what = format!("{file} with {preset:?}");
+            assert!(resolved.gain_map, "{what}");
+            assert_xmp_segments(&what, &bytes, 1);
+            let x = Back::new(bytes.clone(), Format::Jpeg).xmp().expect("XMP");
+            assert!(x.get_property(property.0, property.1).is_some(), "{what}");
+            assert_loads_with_gain_map(&what, &bytes, size);
+        }
     }
 }

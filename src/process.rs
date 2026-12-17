@@ -137,7 +137,7 @@ fn encode_gain_map(
     let meta = metadata::for_result(source, output, &resolved, plan.size())?;
     meta.apply(&mut image)?;
     let options = encode::saver_options_keep(&resolved, Some(meta.keep));
-    let bytes = encode::save(&image, &options)?;
+    let bytes = meta.finish(encode::save(&image, &options)?)?;
     Ok((bytes, resolved, plan.size()))
 }
 
@@ -176,16 +176,20 @@ fn encode_with(
     let mut image = encode::encode(&sized, &resolved, peak)?;
     // A result with a source carries the metadata its preset asks for
     // (REQ-META-001); one without (the check's references) only its colour.
-    let keep = match source {
+    let meta = match source {
         Some(source) => {
             let meta = metadata::for_result(source, output, &resolved, plan.size())?;
             meta.apply(&mut image)?;
-            Some(meta.keep)
+            Some(meta)
         }
         None => None,
     };
-    let options = encode::saver_options_keep(&resolved, keep);
-    let bytes = encode::save(&image, &options)?;
+    let options = encode::saver_options_keep(&resolved, meta.as_ref().map(|m| m.keep));
+    let mut bytes = encode::save(&image, &options)?;
+    // A gain map JPEG gets its XMP from the core (REQ-META-008).
+    if let Some(meta) = &meta {
+        bytes = meta.finish(bytes)?;
+    }
     Ok((bytes, resolved, plan.size()))
 }
 

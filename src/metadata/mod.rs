@@ -42,6 +42,10 @@ pub struct ResultMetadata {
     /// A fresh EXIF, which libvips builds from the image alone (a result
     /// with a DPI but no EXIF of the source's): its `ColorSpace`.
     fresh_exif: Option<&'static str>,
+    /// The result is a gain map JPEG: its XMP isn't set before `uhdrsave`,
+    /// which drops it (2.0.2) or may double it (1.4.0), but inserted into the
+    /// finished file by [`ResultMetadata::finish`] (REQ-META-008, LV-21).
+    gain_map_jpeg: bool,
 }
 
 /// Decides the metadata of the result of `source` for `output`
@@ -56,8 +60,9 @@ pub fn for_result(
     let preset = output.metadata;
     // Colour metadata is REQ-FMT-005's, whatever the preset (REQ-META-001);
     // `uhdrsave` fails without the gain map (LV-21, D-3.3).
+    let gain_map_jpeg = resolved.gain_map && resolved.format == Format::Jpeg;
     let mut keep = ForeignKeep::Icc as i32;
-    if resolved.gain_map && resolved.format == Format::Jpeg {
+    if gain_map_jpeg {
         keep |= ForeignKeep::Gainmap as i32;
     }
     let mut meta = ResultMetadata {
@@ -67,6 +72,7 @@ pub fn for_result(
         iptc: None,
         dpi: None,
         fresh_exif: None,
+        gain_map_jpeg,
     };
     let colour_space = match &resolved.target {
         Target::Sdr {
@@ -96,7 +102,7 @@ pub fn for_result(
     }
 
     // XMP: cleaned (REQ-META-007), without GPS for Keep all but GPS.
-    if let Some(blob) = vips::blob(image, "xmp-data") {
+    if let Some(blob) = source_xmp(source) {
         match xmp::Xmp::parse(&blob) {
             Ok(mut x) => {
                 for schema in [xmp::HDRGM, xmp::GCONTAINER, xmp::GCONTAINER_ITEM, xmp::HDR] {
@@ -112,7 +118,9 @@ pub fn for_result(
                 }
                 if !x.is_empty() {
                     meta.xmp = Some(x.serialise());
-                    meta.keep |= ForeignKeep::Xmp as i32;
+                    if !gain_map_jpeg {
+                        meta.keep |= ForeignKeep::Xmp as i32;
+                    }
                 }
             }
             // _(My call.)_ A packet that can't be read is dropped, not an
@@ -147,6 +155,20 @@ impl ResultMetadata {
         }
         if png || writes_exif {
             self.dpi = Some(dpi.unwrap_or(72.0));
+        }
+    }
+
+    /// The finished file of a gain map JPEG result with the kept XMP as its
+    /// one XMP segment, replacing any there (libultrahdr 1.4.0 keeps an
+    /// attached one, 2.0.2 writes none: REQ-META-008, LV-21); with none to
+    /// keep, without one. Other results are returned as they are.
+    pub fn finish(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
+        if !self.gain_map_jpeg {
+            return Ok(bytes);
+        }
+        match &self.xmp {
+            Some(packet) => jpeg::set_xmp(&bytes, packet),
+            None => jpeg::remove_xmp(&bytes),
         }
     }
 
@@ -185,7 +207,7 @@ impl ResultMetadata {
         // Every result is upright (REQ-META-005, D-3.1): libvips writes the
         // EXIF orientation and AVIF's `irot` from this field.
         image.set_int("orientation", 1)?;
-        if let Some(xmp) = &self.xmp {
+        if let Some(xmp) = self.xmp.as_ref().filter(|_| !self.gain_map_jpeg) {
             image.set_blob_copy("xmp-data", xmp)?;
         }
         if let Some(iptc) = &self.iptc {
@@ -200,6 +222,21 @@ impl ResultMetadata {
                 image.copy_with_opts(VOption::new().set("xres", per_mm).set("yres", per_mm))?;
         }
         Ok(())
+    }
+}
+
+/// The source's XMP packet. `uhdrload` drops a gain map JPEG's XMP (LV-9), so
+/// for one the core reads it from the file itself (REQ-META-008).
+fn source_xmp(source: &Source) -> Option<Vec<u8>> {
+    if !source.encoding.gain_map {
+        return vips::blob(&source.image, "xmp-data");
+    }
+    match std::fs::read(&source.path) {
+        Ok(bytes) => jpeg::read_xmp(&bytes),
+        Err(e) => {
+            log::warn!("the source's XMP can't be read: {e}");
+            None
+        }
     }
 }
 
