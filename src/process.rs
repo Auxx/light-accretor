@@ -255,7 +255,7 @@ pub fn process(source: &Source, outputs: &[Output], folder: &Path) -> Vec<Result
         .collect()
 }
 
-fn clone_error(e: &Error, msg: &str) -> Error {
+pub(crate) fn clone_error(e: &Error, msg: &str) -> Error {
     match e {
         Error::NotSupported(m) => Error::NotSupported(m.clone()),
         Error::Damaged(m) => Error::Damaged(m.clone()),

@@ -1,16 +1,21 @@
 //! REQ-BATCH: batches (docs/requirements/batches.md). Tests are named after
 //! the acceptance criteria they prove.
 //!
-//! This file covers AC-BATCH-001.1 to 001.5 and AC-BATCH-004.1 to 004.5.
-//! AC-BATCH-004.6 is a measurement, in the plan's notes.
+//! This file covers AC-BATCH-001.1 to 001.5, AC-BATCH-003.1 (folders are
+//! created), AC-BATCH-004.1 to 004.5, AC-BATCH-005.1 to 005.3, AC-BATCH-006.1,
+//! AC-BATCH-007.1 to 007.3 and AC-PROF-001.1. AC-BATCH-004.6 is a
+//! measurement, in the plan's notes.
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::{init, sample, temp};
 use light_accretor::Error;
 use light_accretor::batch::check::{Problem, RunPlan, check};
+use light_accretor::batch::run::{Existing, Progress, Summary, run};
 use light_accretor::batch::sources::Batch;
 use light_accretor::profile::model::Profile;
 
@@ -335,4 +340,361 @@ fn ac_batch_004_a_source_whose_header_cant_be_read_is_not_a_problem() {
     assert_eq!(run.results.len(), 1);
     assert!(run.results[0].path.is_none());
     assert!(run.results[0].error.is_some());
+}
+
+// ------------------------------------------------------------ running
+
+/// The profile of AC-BATCH-005.1: `thumb` (AVIF, long edge 1000) and `full`
+/// (JPEG).
+fn thumb_and_full() -> Profile {
+    let mut p = profile(&[("thumb", "avif", "", ""), ("full", "jpeg", "", "")]);
+    p.set(0, "fit", "long-edge");
+    p.set(0, "long-edge", "1000");
+    p
+}
+
+const THUMB_AND_FULL: &str = r#"
+[[output]]
+name = "thumb"
+format = "avif"
+fit = "long-edge"
+long-edge = 1000
+
+[[output]]
+name = "full"
+format = "jpeg"
+"#;
+
+/// Runs `p` on the plan with nothing cancelled; the progress is returned.
+fn run_all(run_plan: &RunPlan, p: &Profile, existing: Existing) -> (Summary, Vec<Progress>) {
+    let cancel = AtomicBool::new(false);
+    let mut seen = Vec::new();
+    let summary = run(
+        run_plan,
+        &p.outputs().unwrap(),
+        existing,
+        &cancel,
+        &mut |p: &Progress| {
+            seen.push(p.clone());
+        },
+    );
+    (summary, seen)
+}
+
+/// What `light-accretor-cli convert` writes for `source` with these extra
+/// arguments, into a new folder.
+fn convert(source: &Path, extra: &[&str]) -> tempfile::TempDir {
+    let results = temp();
+    let run = Command::new(env!("CARGO_BIN_EXE_light-accretor-cli"))
+        .arg("convert")
+        .arg(source)
+        .arg("--out")
+        .arg(results.path())
+        .args(extra)
+        .output()
+        .expect("the CLI runs");
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    results
+}
+
+fn assert_same_bytes(path: &Path, expected: &Path) {
+    assert_eq!(
+        std::fs::read(path).unwrap(),
+        std::fs::read(expected).unwrap(),
+        "{} differs from {}",
+        path.display(),
+        expected.display()
+    );
+}
+
+#[test]
+fn ac_batch_005_1_every_output_is_written_for_every_source_image_as_convert_does() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["android2.jpg", "fh.png"]);
+    let p = thumb_and_full();
+    let run_plan = plan(check(&batch, &p));
+    let (summary, _) = run_all(&run_plan, &p, Existing::Overwrite);
+    assert_eq!(summary.written, 4, "{:?}", summary.failed);
+    assert!(summary.failed.is_empty());
+
+    // The results, in the order of the plan.
+    let written: Vec<_> = run_plan
+        .results
+        .iter()
+        .map(|r| r.path.clone().unwrap())
+        .collect();
+    let names: Vec<_> = written
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "android2-thumb.avif",
+            "android2-full.jpg",
+            "fh-thumb.avif",
+            "fh-full.jpg"
+        ]
+    );
+    let settings = temp();
+    let settings = settings.path().join("settings.toml");
+    std::fs::write(&settings, THUMB_AND_FULL).unwrap();
+    for source in ["android2.jpg", "fh.png"] {
+        let converted = convert(&sample(source), &["--settings", settings.to_str().unwrap()]);
+        for name in entries(converted.path()) {
+            assert_same_bytes(&dir.path().join(&name), &converted.path().join(&name));
+        }
+    }
+}
+
+#[test]
+fn ac_batch_005_2_progress_counts_results_and_images() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["android2.jpg", "fh.png"]);
+    let p = profile(&[("thumb", "png", "", ""), ("full", "jpeg", "", "")]);
+    let run_plan = plan(check(&batch, &p));
+    let (_, seen) = run_all(&run_plan, &p, Existing::Overwrite);
+    let expected: Vec<_> = [
+        (1, "thumb", 0),
+        (1, "full", 1),
+        (2, "thumb", 2),
+        (2, "full", 3),
+        (2, "full", 4),
+    ]
+    .into_iter()
+    .map(|(image, output, done)| Progress {
+        image,
+        images: 2,
+        output: output.to_string(),
+        done,
+        total: 4,
+    })
+    .collect();
+    assert_eq!(seen, expected);
+}
+
+#[test]
+fn ac_batch_005_3_no_part_file_is_left_and_source_images_are_unchanged() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["android2.jpg", "fh.png"]);
+    let before: Vec<_> = ["android2.jpg", "fh.png"]
+        .iter()
+        .map(|f| std::fs::read(dir.path().join(f)).unwrap())
+        .collect();
+    let p = profile(&[("thumb", "png", "", ""), ("full", "jpeg", "", "")]);
+    let run_plan = plan(check(&batch, &p));
+    let (summary, _) = run_all(&run_plan, &p, Existing::Overwrite);
+    assert_eq!(summary.written, 4);
+    let names = entries(dir.path());
+    assert_eq!(names.len(), 6, "{names:?}");
+    assert!(names.iter().all(|n| !n.ends_with(".part")), "{names:?}");
+    for (f, bytes) in ["android2.jpg", "fh.png"].iter().zip(before) {
+        assert_eq!(std::fs::read(dir.path().join(f)).unwrap(), bytes, "{f}");
+    }
+}
+
+#[test]
+fn ac_batch_006_1_cancelling_while_the_second_result_is_written_keeps_two() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["android2.jpg", "fh.png"]);
+    let p = thumb_and_full();
+    let run_plan = plan(check(&batch, &p));
+    let cancel = AtomicBool::new(false);
+    let summary = run(
+        &run_plan,
+        &p.outputs().unwrap(),
+        Existing::Overwrite,
+        &cancel,
+        // The second result starts when one result is finished.
+        &mut |progress: &Progress| {
+            if progress.done == 1 {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        },
+    );
+    assert_eq!(summary.written, 2);
+    assert_eq!(summary.not_run, 2);
+    assert!(summary.failed.is_empty());
+    assert_eq!(
+        entries(dir.path()),
+        [
+            "android2-full.jpg",
+            "android2-thumb.avif",
+            "android2.jpg",
+            "fh.png"
+        ]
+    );
+}
+
+#[test]
+fn ac_batch_007_1_a_source_image_that_went_bad_fails_its_results_only() {
+    init();
+    let dir = temp();
+    // The PNG is the one that goes bad: on Windows libvips keeps a JPEG it has
+    // read mapped, and the file can't be replaced.
+    let batch = batch_of(dir.path(), &["android2.jpg", "fh.png"]);
+    let p = profile(&[("thumb", "png", "", ""), ("full", "jpeg", "", "")]);
+    let run_plan = plan(check(&batch, &p));
+    // The file goes bad after the check: the run finds it.
+    std::fs::write(dir.path().join("fh.png"), "this is not an image\n").unwrap();
+    let (summary, _) = run_all(&run_plan, &p, Existing::Overwrite);
+    assert_eq!(summary.written, 2);
+    assert_eq!(summary.failed.len(), 2, "{:?}", summary.failed);
+    for (source, output, error) in &summary.failed {
+        assert_eq!(source.file_name().unwrap(), "fh.png");
+        assert!(["thumb", "full"].contains(&output.as_str()));
+        assert!(matches!(error, Error::NotSupported(_)), "{error:?}");
+    }
+    assert!(dir.path().join("android2-thumb.png").exists());
+    assert!(dir.path().join("android2-full.jpg").exists());
+}
+
+#[test]
+fn ac_batch_007_1_a_source_image_that_went_bad_before_the_check_fails_too() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["android2.jpg", "fh.png"]);
+    std::fs::write(dir.path().join("fh.png"), "this is not an image\n").unwrap();
+    let p = profile(&[("thumb", "png", "", ""), ("full", "jpeg", "", "")]);
+    let run_plan = plan(check(&batch, &p));
+    let (summary, _) = run_all(&run_plan, &p, Existing::Overwrite);
+    assert_eq!(summary.written, 2);
+    assert_eq!(summary.failed.len(), 2, "{:?}", summary.failed);
+    assert!(
+        summary
+            .failed
+            .iter()
+            .all(|(_, _, e)| matches!(e, Error::NotSupported(_))),
+        "{:?}",
+        summary.failed
+    );
+}
+
+#[test]
+fn ac_batch_007_2_a_result_too_large_for_its_format_fails_alone() {
+    init();
+    let dir = temp();
+    // 16400 pixels wide: a flat colour, so that the file stays small.
+    let wide = dir.path().join("wide.png");
+    let mut encoder = png::Encoder::new(
+        std::io::BufWriter::new(std::fs::File::create(&wide).unwrap()),
+        16400,
+        1,
+    );
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&vec![128u8; 16400 * 3]).unwrap();
+    writer.finish().unwrap();
+
+    let mut batch = Batch::new();
+    assert_eq!(batch.add(&wide).added, 1);
+    let p = profile(&[("web", "webp", "", ""), ("lossless", "png", "", "")]);
+    let run_plan = plan(check(&batch, &p));
+    let (summary, _) = run_all(&run_plan, &p, Existing::Overwrite);
+    assert_eq!(summary.written, 1, "{:?}", summary.failed);
+    assert_eq!(summary.failed.len(), 1);
+    let (source, output, error) = &summary.failed[0];
+    assert_eq!(source, &wide);
+    assert_eq!(output, "web");
+    assert!(
+        matches!(error, Error::TooLarge { limit: 16383, .. }),
+        "{error:?}"
+    );
+    assert!(dir.path().join("wide-lossless.png").exists());
+    assert!(!dir.path().join("wide-web.webp").exists());
+    assert!(
+        entries(dir.path()).iter().all(|n| !n.ends_with(".part")),
+        "{:?}",
+        entries(dir.path())
+    );
+}
+
+#[test]
+fn ac_batch_007_3_skip_keeps_an_existing_result_and_overwrite_replaces_it() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["android2.jpg", "fh.png"]);
+    let p = thumb_and_full();
+    let existing = dir.path().join("android2-full.jpg");
+    std::fs::write(&existing, "an earlier result").unwrap();
+    let run_plan = plan(check(&batch, &p));
+    assert_eq!(run_plan.existing, std::slice::from_ref(&existing));
+
+    let (summary, _) = run_all(&run_plan, &p, Existing::Skip);
+    assert_eq!(summary.written, 3, "{:?}", summary.failed);
+    assert_eq!(summary.skipped, 1);
+    assert!(summary.failed.is_empty());
+    assert_eq!(std::fs::read(&existing).unwrap(), b"an earlier result");
+
+    let (summary, _) = run_all(&run_plan, &p, Existing::Overwrite);
+    assert_eq!(summary.written, 4, "{:?}", summary.failed);
+    assert_eq!(summary.skipped, 0);
+    assert_ne!(std::fs::read(&existing).unwrap(), b"an earlier result");
+}
+
+#[test]
+fn ac_batch_003_1_a_run_creates_the_folders_of_its_results() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["fh.png"]);
+    let p = profile(&[("thumb", "avif", "", "web/thumbs")]);
+    let run_plan = plan(check(&batch, &p));
+    assert!(
+        !dir.path().join("web").exists(),
+        "the check creates nothing"
+    );
+    let (summary, _) = run_all(&run_plan, &p, Existing::Overwrite);
+    assert_eq!(summary.written, 1, "{:?}", summary.failed);
+    assert!(
+        dir.path()
+            .join("web")
+            .join("thumbs")
+            .join("fh-thumb.avif")
+            .is_file()
+    );
+}
+
+#[test]
+fn ac_batch_003_1_a_folder_that_cant_be_created_fails_its_results_only() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["fh.png"]);
+    // A file where the folder should be.
+    std::fs::write(dir.path().join("blocked"), "a file").unwrap();
+    let p = profile(&[("one", "png", "", "blocked/sub"), ("two", "png", "", "")]);
+    let run_plan = plan(check(&batch, &p));
+    let (summary, _) = run_all(&run_plan, &p, Existing::Overwrite);
+    assert_eq!(summary.written, 1);
+    assert_eq!(summary.failed.len(), 1);
+    assert_eq!(summary.failed[0].1, "one");
+    assert!(
+        matches!(summary.failed[0].2, Error::Io { .. }),
+        "{:?}",
+        summary.failed
+    );
+}
+
+#[test]
+fn ac_prof_001_1_a_profile_with_only_the_format_set_writes_what_convert_does() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["fh.png"]);
+    let p = profile(&[("thumb", "avif", "", "")]);
+    let run_plan = plan(check(&batch, &p));
+    let (summary, _) = run_all(&run_plan, &p, Existing::Overwrite);
+    assert_eq!(summary.written, 1, "{:?}", summary.failed);
+    let converted = convert(&sample("fh.png"), &["--set", "format=avif"]);
+    let result = run_plan.results[0].path.clone().unwrap();
+    let theirs = entries(converted.path());
+    assert_eq!(theirs.len(), 1, "{theirs:?}");
+    assert_same_bytes(&result, &converted.path().join(&theirs[0]));
 }
