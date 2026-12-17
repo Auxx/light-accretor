@@ -290,6 +290,12 @@ const KEEP: i32 = ForeignKeep::Icc as i32;
 const KEEP_GAIN_MAP: i32 = ForeignKeep::Icc as i32 | ForeignKeep::Gainmap as i32;
 
 pub fn saver_options(r: &Resolved) -> SaverOptions {
+    saver_options_keep(r, None)
+}
+
+/// [`saver_options`] with the `keep` of the result's metadata
+/// (`metadata::for_result`); `None` keeps only the colour metadata.
+pub fn saver_options_keep(r: &Resolved, keep: Option<i32>) -> SaverOptions {
     use Opt::*;
     let q = Int(r.quality as i32);
     let (saver, options) = match r.format {
@@ -303,7 +309,7 @@ pub fn saver_options(r: &Resolved) -> SaverOptions {
                 ("palette", Bool(false)),
             ],
         ),
-        Format::Jpeg if r.gain_map => ("uhdrsave", vec![("Q", q), ("keep", Int(KEEP_GAIN_MAP))]),
+        Format::Jpeg if r.gain_map => ("uhdrsave", vec![("Q", q)]),
         Format::Jpeg => (
             "jpegsave",
             vec![
@@ -352,9 +358,12 @@ pub fn saver_options(r: &Resolved) -> SaverOptions {
         ),
     };
     let mut options = options;
-    if saver != "uhdrsave" {
-        options.push(("keep", Int(KEEP)));
-    }
+    let default = if saver == "uhdrsave" {
+        KEEP_GAIN_MAP
+    } else {
+        KEEP
+    };
+    options.push(("keep", Int(keep.unwrap_or(default))));
     SaverOptions { saver, options }
 }
 

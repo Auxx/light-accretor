@@ -27,6 +27,9 @@ fn line(r: &RowResult) -> String {
     if let Some(t) = &ev.tags {
         parts.push(format!("tags: {t}"));
     }
+    if let Some(m) = &ev.metadata {
+        parts.push(format!("metadata: {m}"));
+    }
     if r.bytes > 0 {
         parts.push(format!(
             "{}×{}, {}",
@@ -100,10 +103,17 @@ pub fn write(out: &Path, results: &[RowResult]) -> Result<()> {
                 r.row.output.name,
                 r.file.as_deref().unwrap_or("–"),
                 ev.class.map(|c| c.name()).unwrap_or_else(|| "–".into()),
-                ev.tags
-                    .as_ref()
-                    .map(|t| t.to_string())
-                    .unwrap_or_else(|| "–".into()),
+                {
+                    let tags = ev
+                        .tags
+                        .as_ref()
+                        .map(|t| t.to_string())
+                        .unwrap_or_else(|| "–".into());
+                    match &ev.metadata {
+                        Some(m) => format!("{tags}; metadata: {m}"),
+                        None => tags,
+                    }
+                },
                 verdict.replace('|', "/")
             );
 
@@ -122,6 +132,11 @@ pub fn write(out: &Path, results: &[RowResult]) -> Result<()> {
                     "<div class=\"bad\">{}</div>",
                     esc(&ev.problems.join("; "))
                 );
+            }
+            // The Metadata section has nothing to look at (REQ-CLI-005).
+            if r.row.section == super::METADATA_SECTION {
+                html.push_str("</div>");
+                continue;
             }
             html.push_str("<div class=\"pair\">");
             if let Some(f) = &r.file {

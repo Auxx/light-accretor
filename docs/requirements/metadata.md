@@ -32,8 +32,8 @@ area 4):
 
 | Kind | **Keep all** | **Keep all but GPS** | **Remove all** |
 | --- | --- | --- | --- |
-| EXIF | kept, without its thumbnail | kept, without GPS and its thumbnail | only the resolution, when the result has a DPI and isn't a PNG (REQ-META-006), with orientation 1 |
-| XMP | kept, cleaned (REQ-META-007) | kept, cleaned, without GPS | none; a gain map JPEG keeps only its own gain map XMP |
+| EXIF | kept, without its thumbnail | kept, without GPS and its thumbnail | only the resolution, when the result has a DPI and isn't a PNG (REQ-META-006), with orientation 1 and the technical tags libvips adds (REQ-META-004) |
+| XMP | kept, cleaned (REQ-META-007) | kept, cleaned, without GPS | none (REQ-META-008) |
 | IPTC | kept in JPEG results; other formats can't hold it (D-3.2) | the same | none |
 | Colour metadata (ICC profile, CICP) | the result's own (REQ-FMT-005), never the source's | the same | the same |
 | DPI | as REQ-META-006 | the same | the same |
@@ -79,7 +79,9 @@ the block rather than drop it, so that IPTC survives.)_
 
 **Keep all but GPS** is **Keep all** without location: the core removes the
 GPS IFD (`exif-ifd3-*`, D-3.2) and, in XMP, every GPS property of the EXIF
-schema (`exif:GPS…`). (Owner decision, 2026-12-15, for XMP.)
+schema (`exif:GPS…`), wherever it is: also inside structures such as the
+IPTC Extension's `Iptc4xmpExt:LocationShown` and `LocationCreated`. (Owner
+decision, 2026-12-15, for XMP; 2026-12-17, for nested properties.)
 
 **Acceptance criteria**
 
@@ -89,14 +91,24 @@ schema (`exif:GPS…`). (Owner decision, 2026-12-15, for XMP.)
 - **AC-META-003.2** A copy of S10 whose XMP the test gives `exif:GPSLatitude`
   and `exif:GPSLongitude` written with **Keep all but GPS** has XMP without
   any `exif:GPS…` property, and with its other properties.
+- **AC-META-003.3** A copy of S10 whose XMP the test gives an
+  `Iptc4xmpExt:LocationShown` location with `exif:GPSLatitude`,
+  `exif:GPSLongitude` and `Iptc4xmpExt:City` written with **Keep all but
+  GPS** has the location's city and no `exif:GPS…` property at any depth.
 
 ## REQ-META-004: Remove all
 
 **Remove all** removes all metadata except what the result needs: its colour
 metadata (REQ-FMT-005), its DPI (REQ-META-006) and, in a gain map JPEG, the
-gain map's own metadata (REQ-META-008). For DPI in formats other than PNG,
+gain map's own metadata (ISO 21496-1, written by libultrahdr; REQ-META-008).
+For DPI in formats other than PNG,
 EXIF is cut down to the resolution alone (D-3.2, LV-22); libvips adds the
-orientation, which is 1 (REQ-META-005).
+orientation, which is 1 (REQ-META-005), and the tags its EXIF writer
+always adds, which describe the image's encoding and carry nothing
+personal: `YCbCrPositioning`, `ExifVersion`, `ComponentsConfiguration`,
+`FlashpixVersion`, `ColorSpace` (REQ-META-007), `PixelXDimension` and
+`PixelYDimension`. (Owner decision, 2026-12-16: allowed rather than removed
+from the finished file.)
 
 **Acceptance criteria**
 
@@ -104,7 +116,8 @@ orientation, which is 1 (REQ-META-005).
   has no GPS, no XMP, no IPTC, and no camera make, model or capture date.
 - **AC-META-004.2** S6 (240 DPI) written with **Remove all** as JPEG, AVIF,
   JPEG XL and WebP has EXIF with only `XResolution`, `YResolution`,
-  `ResolutionUnit` and `Orientation` 1, and reads back as 240 DPI; written as
+  `ResolutionUnit`, `Orientation` 1 and the technical tags listed above,
+  and reads back as 240 DPI; written as
   PNG it has no EXIF and a `pHYs` chunk for 240 DPI.
 - **AC-META-004.3** S14 (no DPI, no metadata) written with **Remove all** as
   JPEG, AVIF, JPEG XL and WebP has no EXIF at all.
@@ -148,9 +161,11 @@ DPI.
 **Writing it:** a PNG result gets a `pHYs` chunk (in pixels per metre,
 rounded); the other formats get the EXIF resolution in inches, even with
 **Remove all** (D-3.2, LV-22). A result with no DPI (the setting is empty
-and the source has none) has no EXIF resolution; a PNG result gets 72 DPI,
-because libvips always writes `pHYs` and would otherwise write its default
-of 25.4 DPI. _(My call.)_
+and the source has none) has no EXIF resolution when it has no EXIF; a PNG
+result gets 72 DPI, because libvips always writes `pHYs` and would otherwise
+write its default of 25.4 DPI. _(My call.)_ A result that keeps the source's
+EXIF gets 72 DPI too, because libvips always writes the EXIF resolution.
+(Owner decision, 2026-12-16.)
 
 **Acceptance criteria**
 
@@ -160,8 +175,9 @@ of 25.4 DPI. _(My call.)_
   format and with every preset (PNG within 0.1 DPI of 300, from 11811 pixels
   per metre), and the same pixels as with DPI 72.
 - **AC-META-006.3** S14 and S3 (no DPI) with the setting empty give a PNG
-  with 72 DPI and JPEG, AVIF, JPEG XL and WebP results without an EXIF
-  resolution.
+  with 72 DPI; their JPEG, AVIF, JPEG XL and WebP results have no EXIF
+  resolution when they have no EXIF (S14 with every preset, S3 with
+  **Remove all**) and 72 DPI when they keep S3's EXIF.
 - **AC-META-006.4** A WebP and an AVIF written by the core at 300 DPI, read
   back as sources, have 300 DPI (the core reads the EXIF resolution that
   libvips' loaders ignore).
@@ -182,9 +198,14 @@ result (_my calls_, except where noted):
 - **XMP** (owner decision, 2026-12-15, to edit it): the core removes the source's gain map
   description (the `hdrgm` and Google `GContainer` schemas), Adobe's HDR
   description (the `hdr` schema), and `xmpNote:HasExtendedXMP`, since
-  libvips doesn't copy extended XMP; it sets `tiff:Orientation` to 1
+  libvips doesn't copy extended XMP, and the source's size and resolution
+  (`tiff:ImageWidth`, `tiff:ImageLength`, `tiff:XResolution`,
+  `tiff:YResolution`, `tiff:ResolutionUnit`, `exif:PixelXDimension`,
+  `exif:PixelYDimension`), which EXIF states for the result (owner
+  decision, 2026-12-17); it sets `tiff:Orientation` to 1
   (REQ-META-005) and removes GPS for **Keep all but GPS** (REQ-META-003).
-  A gain map JPEG result then gets its own gain map XMP (REQ-META-008).
+  A gain map JPEG result's gain map is described by its ISO 21496-1
+  metadata, not by XMP (REQ-META-008).
 
 **Acceptance criteria**
 
@@ -198,6 +219,9 @@ result (_my calls_, except where noted):
   without `hdrgm` or `GContainer` properties; S3 written as an SDR JPEG with
   **Keep all** has XMP without `hdr` properties; S10 written with **Keep
   all** has XMP without `xmpNote:HasExtendedXMP`.
+- **AC-META-007.5** A copy of S10 whose XMP the test gives the size and
+  resolution properties listed above written with **Keep all** in every
+  format has XMP without any of them, and with its other properties.
 
 ## REQ-META-008: XMP in gain map JPEGs
 
@@ -206,25 +230,38 @@ A gain map JPEG result keeps its XMP (D-3.3). libvips loses it twice:
 doesn't write it (LV-21). So the core reads a source's XMP itself (with
 `jpegload` or its own parser) when the source is a gain map JPEG, applies
 the preset and the cleaning of REQ-META-007, and inserts the result into
-the finished file as one XMP segment, merged with the `hdrgm` XMP that
-libultrahdr writes. `uhdrsave` is always called with `keep` including
-`Gainmap`, since it fails otherwise (LV-21).
+the finished file as one XMP segment in the base image, replacing any XMP
+segment there. libultrahdr 2.0.2 writes no XMP of its own: the gain map is
+described only by its ISO 21496-1 metadata, so the result's XMP is the kept
+XMP alone, and with **Remove all** a gain map JPEG has no XMP. (Owner
+decision, 2026-12-17: the core writes no `hdrgm` XMP.) A JPEG segment
+holds at most 65504 bytes of XMP; a JPEG or gain map JPEG result whose kept
+XMP is larger gets no XMP, and the core logs a warning with its size,
+rather than failing the result or cutting the packet. Other formats keep
+it whole. (Owner decision, 2026-12-17; Extended XMP is not written.)
+`uhdrsave` is always
+called with `keep` including `Gainmap`, since it fails otherwise (LV-21).
 
 **Acceptance criteria**
 
 - **AC-META-008.1** S5 written as a gain map JPEG with **Keep all** has one
-  XMP packet with S5's `xmpMM:DocumentID` and the result's `hdrgm:Version`,
+  XMP packet with S5's `xmpMM:DocumentID` and without `hdrgm` properties,
   and it loads with its gain map.
 - **AC-META-008.2** S5 converted to an AVIF with **Keep all** has S5's
   `xmpMM:DocumentID` in its XMP (read with `jpegload` from the source, not
   lost by `uhdrload`).
 - **AC-META-008.3** S7 (XMP with `xmp:CreatorTool` HDRFrame) written as a gain
-  map JPEG with **Keep all** has XMP with `xmp:CreatorTool` and
-  `hdrgm:Version`; with **Remove all**, its XMP has the `hdrgm` properties
-  only, and it loads with its gain map.
+  map JPEG with **Keep all** has XMP with `xmp:CreatorTool`; with **Remove
+  all**, it has no XMP. Both load with their gain maps.
 - **AC-META-008.4** The XMP of AC-META-008.1 survives on both runners: it is
   written by the core, not by libultrahdr, whose behaviour differs between
   versions (LV-21).
+- **AC-META-008.5** A source whose cleaned XMP is over 64 KB, written with
+  **Keep all**, gives a JPEG and a gain map JPEG without XMP but with their
+  other metadata, and a PNG with the whole packet.
+- **AC-META-008.6** The MPF data of a gain map JPEG result whose XMP the
+  core inserted or removed (S5 and S7 with **Keep all** and **Remove all**)
+  gives the base image's real size and the gain map's real offset.
 
 ## Open questions
 

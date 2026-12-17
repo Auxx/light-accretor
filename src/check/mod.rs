@@ -4,6 +4,7 @@
 //! The automated tests use the same code (AC-REL-001.4).
 
 pub mod compare;
+pub mod metadata;
 pub mod refs;
 mod report;
 pub mod tags;
@@ -11,7 +12,7 @@ pub mod tonemap;
 
 use std::path::{Path, PathBuf};
 
-use rs_vips::enums::BandFormat;
+use rs_vips::enums::{BandFormat, ForeignKeep};
 use rs_vips::voption::{Setter, VOption};
 
 use crate::colour::icc::Standard;
@@ -19,7 +20,9 @@ use crate::encode::{Resolved, Target};
 use crate::hdr::gainmap;
 use crate::hdr::peak::{self, PeakOrigin};
 use crate::process;
-use crate::settings::{Anchor, BitDepth, Fit, Format, HdrHandling, Output, PrimariesSetting};
+use crate::settings::{
+    Anchor, BitDepth, Fit, Format, HdrHandling, Metadata, Output, PrimariesSetting,
+};
 use crate::sizing;
 use crate::source::{ColourPrimaries, Encoding, Kept, Source, Step, Transfer, Working};
 use crate::vips;
@@ -141,8 +144,12 @@ pub fn describe(source: &Source) -> Vec<String> {
         ));
     }
     lines.push(format!("orientation: {}", source.orientation()));
-    let dpi = img.get_xres() * 25.4;
-    lines.push(format!("DPI: {dpi:.0} (as libvips reads it)"));
+    // The source's DPI as the core reads it (REQ-META-006): libvips' own
+    // resolution has a default that isn't a DPI (LV-22).
+    lines.push(match crate::metadata::dpi::of_source(source) {
+        Some(dpi) => format!("DPI: {dpi:.0}"),
+        None => "DPI: none".to_string(),
+    });
     let fields = vips::fields(img);
     let has = |prefix: &str| fields.iter().any(|f| f.starts_with(prefix));
     let gps = fields.iter().any(|f| f.starts_with("exif-ifd3-"));
@@ -211,6 +218,10 @@ pub enum Input {
     /// ID (such as "S7") and path under the samples folder.
     Sample(&'static str, &'static str),
     Reference(&'static str),
+    /// A source that the check makes from a sample (REQ-CLI-005, Metadata):
+    /// the sample's ID (such as "S6"), what was added to it (such as "with
+    /// IPTC") and the file's path in the output folder.
+    Made(&'static str, &'static str, &'static str),
 }
 
 impl Input {
@@ -218,6 +229,7 @@ impl Input {
         match self {
             Input::Sample(id, file) => format!("{id} {file}"),
             Input::Reference(name) => format!("`{name}`"),
+            Input::Made(id, what, _) => format!("{id} {what}"),
         }
     }
 
@@ -230,6 +242,7 @@ impl Input {
                     .unwrap_or_default()
                     .to_string_lossy()
             ),
+            Input::Made(id, what, _) => format!("{id}-{what}"),
             Input::Reference(name) => (*name).to_string(),
         };
         s.to_lowercase()
@@ -291,9 +304,76 @@ pub struct Opened {
     pub working: Working,
 }
 
+/// S6 with an IPTC-NAA resource holding the keywords and the by-line of
+/// REQ-META-002, written to `sources/s6-iptc.jpg` in the output folder `out`
+/// with all its metadata (the way `tests/metadata.rs` makes it). Returns its
+/// path.
+pub fn make_s6_with_iptc(samples: &Path, out: &Path) -> Result<PathBuf> {
+    crate::init()?;
+    let source = Source::open(&samples.join(S6_FILE))?;
+    let mut block = vips::blob(&source.image, "iptc-data")
+        .ok_or_else(|| Error::Vips("S6 has no Photoshop block".into()))?;
+    // Keywords (2:25) and a by-line (2:80), as one IPTC-NAA resource (0x0404).
+    let mut records = Vec::new();
+    for (dataset, value) in [
+        (25u8, &b"Light Accretor"[..]),
+        (25, b"metadata"),
+        (80, b"Test author"),
+    ] {
+        records.extend([0x1C, 2, dataset]);
+        records.extend((value.len() as u16).to_be_bytes());
+        records.extend(value);
+    }
+    block.extend(b"8BIM");
+    block.extend(0x0404u16.to_be_bytes());
+    block.extend([0, 0]); // an empty name, padded
+    block.extend((records.len() as u32).to_be_bytes());
+    block.extend(&records);
+    if records.len() % 2 == 1 {
+        block.push(0);
+    }
+    let mut image = source.image.copy()?;
+    image.set_blob_copy("iptc-data", &block)?;
+    let path = out.join(S6_IPTC_FILE);
+    let dir = out.join("sources");
+    std::fs::create_dir_all(&dir).map_err(|e| Error::Io {
+        path: dir.display().to_string(),
+        source: e,
+    })?;
+    image.jpegsave_with_opts(
+        path.to_str().unwrap_or_default(),
+        VOption::new().set("keep", ForeignKeep::All as i32),
+    )?;
+    Ok(path)
+}
+
+/// [`open_input`] for any input: one that the check makes (S6 with IPTC) is
+/// written into the output folder `out` first.
+pub fn open_input_in(input: &Input, samples: &Path, out: &Path) -> Result<Opened> {
+    match input {
+        Input::Made(_, _, file) => {
+            // Made once per run, by `run_rows`; made here when it isn't there.
+            let path = out.join(file);
+            if !path.exists() {
+                make_s6_with_iptc(samples, out)?;
+            }
+            let source = Source::open(&path)?;
+            let working = source.decode()?;
+            Ok(Opened {
+                source: Some(source),
+                working,
+            })
+        }
+        _ => open_input(input, samples),
+    }
+}
+
 pub fn open_input(input: &Input, samples: &Path) -> Result<Opened> {
     crate::init()?;
     match input {
+        Input::Made(id, what, _) => Err(Error::Vips(format!(
+            "{id} {what} is made by the check run in its output folder"
+        ))),
         Input::Sample(_, file) => {
             let source = Source::open(&samples.join(file))?;
             let working = source.decode()?;
@@ -415,6 +495,8 @@ pub struct Evaluation {
     pub stats: Option<Stats>,
     pub class: Option<Class>,
     pub tags: Option<Tags>,
+    /// A Metadata row: the kinds found in the result (REQ-CLI-005).
+    pub metadata: Option<String>,
     pub problems: Vec<String>,
 }
 
@@ -496,7 +578,11 @@ const S2: Input = Input::Sample("S2", "resolve/hlg.png");
 const S3: Input = Input::Sample("S3", "lr/sample.avif");
 const S4: Input = Input::Sample("S4", "lr/sample.jxl");
 const S5: Input = Input::Sample("S5", "lr/sample.jpg");
-const S6: Input = Input::Sample("S6", "lr/sample-sdr.jpg");
+const S6_FILE: &str = "lr/sample-sdr.jpg";
+/// The file of S6 with IPTC in the output folder.
+const S6_IPTC_FILE: &str = "sources/s6-iptc.jpg";
+const S6: Input = Input::Sample("S6", S6_FILE);
+const S6_IPTC: Input = Input::Made("S6", "with IPTC", S6_IPTC_FILE);
 const S7: Input = Input::Sample("S7", "fh.png");
 const S8: Input = Input::Sample("S8", "android.jpg");
 const S10: Input = Input::Sample("S10", "android2.jpg");
@@ -563,7 +649,14 @@ pub const SECTIONS: &[(&str, &str)] = &[
         "SDR sources, HDR outputs",
         "The results look like their sources; on an HDR display nothing is brighter than SDR white.",
     ),
+    (
+        "Metadata",
+        "Nothing to look at: its checks are automated (EXIF, GPS, XMP, IPTC, ICC, DPI and orientation are read back from every result).",
+    ),
 ];
+
+/// The section of the rows whose metadata the check reads back (REQ-CLI-005).
+pub const METADATA_SECTION: &str = "Metadata";
 
 fn out(name: &str, format: Format) -> Output {
     Output::new(name, format)
@@ -893,6 +986,33 @@ pub fn rows() -> Vec<Row> {
             );
         }
     }
+
+    // Metadata: each preset in each format with the DPI empty, and each
+    // format with DPI 300, at a long edge of 1000 (the section is about
+    // metadata, not pixels), every other setting at its default.
+    for input in [&S6_IPTC, &S8, &S10R, &S7] {
+        let mut outputs = Vec::new();
+        for f in Format::ALL {
+            for preset in [
+                Metadata::KeepAll,
+                Metadata::KeepAllButGps,
+                Metadata::RemoveAll,
+            ] {
+                let mut o = out(&format!("{}-{}", f.key(), metadata::preset_name(preset)), f);
+                o.metadata = preset;
+                outputs.push(o);
+            }
+        }
+        for f in Format::ALL {
+            let mut o = out(&format!("{}-dpi300", f.key()), f);
+            o.dpi = Some(300);
+            outputs.push(o);
+        }
+        for mut o in outputs {
+            o.fit = Fit::LongEdge(1000);
+            add(METADATA_SECTION, input, o);
+        }
+    }
     v
 }
 
@@ -939,6 +1059,10 @@ pub fn run_rows(
     };
     std::fs::create_dir_all(out.join("results")).map_err(io(out))?;
     std::fs::create_dir_all(out.join("references")).map_err(io(out))?;
+    // The sources the check makes, once per run (REQ-CLI-005, Metadata).
+    if rows.iter().any(|r| r.input == S6_IPTC) {
+        make_s6_with_iptc(samples, out)?;
+    }
     let mut results = Vec::new();
     // Rows are grouped by input, so each source is decoded once.
     let mut cache: Option<(String, Result<Opened>)> = None;
@@ -946,7 +1070,7 @@ pub fn run_rows(
     for row in rows {
         let key = row.input.label();
         if cache.as_ref().is_none_or(|(k, _)| *k != key) {
-            cache = Some((key.clone(), open_input(&row.input, samples)));
+            cache = Some((key.clone(), open_input_in(&row.input, samples, out)));
             peaks = process::SourceCache::new();
         }
         let opened = &cache.as_ref().unwrap().1;
@@ -1062,7 +1186,17 @@ fn run_row(
         );
         evaluate(&path, &resolved, &expected, class)
     };
-    r.reference_file = reference_file(row, opened, &resolved, &expected, out).ok();
+    // REQ-CLI-005, Metadata: nothing to look at, so no reference; the
+    // metadata is read back from the file instead.
+    if row.section == METADATA_SECTION {
+        if let Some(source) = &opened.source {
+            let found = metadata::check(&path, source, &row.output, &resolved);
+            r.evaluation.problems.extend(found.problems);
+            r.evaluation.metadata = Some(found.summary);
+        }
+    } else {
+        r.reference_file = reference_file(row, opened, &resolved, &expected, out).ok();
+    }
     if let Some(beside) = &row.beside {
         r.beside_file = beside_file(beside, &row.output, samples, out).ok();
     }

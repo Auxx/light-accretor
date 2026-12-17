@@ -6,7 +6,6 @@
 //! - AC-CLI-002.1's DPI and metadata of `fh-print.jpg` (REQ-META); the
 //!   settings it reads are checked here.
 //! - AC-CLI-004's peak of a gain map JPEG (part 2b).
-//! - AC-CLI-005.1's rows for the metadata (REQ-META).
 //! - AC-CLI-005.4 is the owner's browser check.
 
 mod common;
@@ -16,7 +15,9 @@ use std::process::{Command, Output as Run};
 
 use common::*;
 use light_accretor::check;
+use light_accretor::metadata::{app13, dpi};
 use light_accretor::settings::{Anchor, Fit, Format, HdrHandling, Metadata, parse_outputs};
+use light_accretor::vips;
 
 const EXAMPLE: &str = r#"
 [[output]]
@@ -524,6 +525,7 @@ fn sample_id(r: &check::Row) -> String {
     match &r.input {
         check::Input::Sample(id, _) => (*id).to_string(),
         check::Input::Reference(name) => (*name).to_string(),
+        check::Input::Made(id, _, _) => (*id).to_string(),
     }
 }
 
@@ -970,5 +972,219 @@ fn ac_cli_005_2_a_gain_map_in_an_sdr_jpeg_fails_the_tag_check() {
     assert!(
         problems.iter().any(|p| p.contains("gain map")),
         "{problems:?}"
+    );
+}
+
+// ---------------------------------------------------------------- Metadata
+
+const PRESETS: [(&str, Metadata); 3] = [
+    ("keep-all", Metadata::KeepAll),
+    ("keep-all-but-gps", Metadata::KeepAllButGps),
+    ("remove-all", Metadata::RemoveAll),
+];
+
+#[test]
+fn ac_cli_005_1_the_profile_has_the_metadata_section() {
+    // S6 with IPTC, S8, S10 rotated and S7: each preset in each format with
+    // the DPI empty (3 × 5), and each format with DPI 300 (5): 20 rows each.
+    let rows = rows_of("Metadata");
+    assert_eq!(ids(&rows), ["S10", "S6", "S7", "S8"]);
+    assert_eq!(rows.len(), 4 * (3 * 5 + 5));
+    let labels: Vec<String> = [
+        "S6 with IPTC",
+        "S8 android.jpg",
+        "S10 generated/android2-rotated.jpg",
+        "S7 fh.png",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    for label in &labels {
+        let mine: Vec<&check::Row> = rows.iter().filter(|r| r.input.label() == *label).collect();
+        assert_eq!(mine.len(), 20, "{label}");
+        // The section is about metadata, not pixels: a long edge of 1000,
+        // every other setting at its default.
+        let mut want = Vec::new();
+        for f in Format::ALL {
+            for (key, preset) in PRESETS {
+                let mut o = output(&format!("{}-{key}", f.key()), f);
+                o.metadata = preset;
+                o.fit = Fit::LongEdge(1000);
+                want.push(o);
+            }
+        }
+        for f in Format::ALL {
+            let mut o = output(&format!("{}-dpi300", f.key()), f);
+            o.dpi = Some(300);
+            o.fit = Fit::LongEdge(1000);
+            want.push(o);
+        }
+        for o in &want {
+            assert!(
+                mine.iter().any(|r| r.output == *o),
+                "{label}: no row for {o:?}"
+            );
+        }
+    }
+    // The page has the section, last, and says that its checks are automated.
+    let (name, text) = check::SECTIONS.last().unwrap();
+    assert_eq!(*name, "Metadata");
+    assert!(text.contains("automated"), "{text}");
+    // Every row of the profile still names its result differently.
+    let mut names: Vec<String> = check::rows()
+        .iter()
+        .map(|r| format!("{}/{}/{}", r.section, r.input.label(), r.output.name))
+        .collect();
+    let n = names.len();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), n);
+}
+
+#[test]
+fn ac_cli_005_1_the_check_makes_s6_with_iptc() {
+    init();
+    let dir = temp();
+    let path = check::make_s6_with_iptc(&check::samples_dir(), dir.path()).unwrap();
+    assert_eq!(path, dir.path().join("sources").join("s6-iptc.jpg"));
+    let s = light_accretor::Source::open(&path).unwrap();
+    // S6's own metadata is still there, and so is its DPI.
+    assert_eq!(dpi::of_source(&s), Some(240.0));
+    let block = vips::blob(&s.image, "iptc-data").expect("an APP13 block");
+    let records = app13::iptc_records(&block);
+    for (dataset, value) in [
+        (25, "Light Accretor"),
+        (25, "metadata"),
+        (80, "Test author"),
+    ] {
+        assert!(
+            records
+                .iter()
+                .any(|(r, d, v)| (*r, *d, v.as_slice()) == (2, dataset, value.as_bytes())),
+            "no record 2:{dataset} {value}: {records:?}"
+        );
+    }
+    // The check opens it as an input of its own, into the output folder.
+    let opened = check::open_input_in(
+        &check::Input::Made("S6", "with IPTC", "sources/s6-iptc.jpg"),
+        &check::samples_dir(),
+        dir.path(),
+    )
+    .unwrap();
+    assert!(opened.source.is_some());
+}
+
+/// S10 rotated, Keep all and Keep all but GPS as JPEGs, run by the check.
+fn run_s10_rotated_metadata(dir: &Path) -> Vec<check::RowResult> {
+    run_section_where(
+        "Metadata",
+        |r| {
+            sample_id(r) == "S10"
+                && ["jpeg-keep-all", "jpeg-keep-all-but-gps"].contains(&r.output.name.as_str())
+        },
+        dir,
+    )
+}
+
+#[test]
+fn ac_cli_005_1_metadata_rows_pass_and_the_report_shows_what_they_carry() {
+    let dir = temp();
+    let results = run_s10_rotated_metadata(dir.path());
+    assert_eq!(results.len(), 2);
+    assert_eq!(failures(&results), Vec::<String>::new());
+    let found = |name: &str| {
+        results
+            .iter()
+            .find(|r| r.row.output.name == name)
+            .and_then(|r| r.evaluation.metadata.clone())
+            .unwrap_or_else(|| panic!("no metadata line for {name}"))
+    };
+    // S10 rotated has GPS: Keep all keeps it, Keep all but GPS doesn't.
+    let all = found("jpeg-keep-all");
+    assert!(
+        all.contains("EXIF") && all.contains("GPS") && !all.contains("no GPS"),
+        "{all}"
+    );
+    let but_gps = found("jpeg-keep-all-but-gps");
+    assert!(but_gps.contains("EXIF (no GPS)"), "{but_gps}");
+    for line in [&all, &but_gps] {
+        assert!(
+            line.contains("orientation 1") && line.contains("ICC"),
+            "{line}"
+        );
+    }
+    // report.md has the kinds beside the usual line; index.html has no
+    // pictures for the section (it has nothing to look at).
+    check::write_report(dir.path(), &results).unwrap();
+    let report = std::fs::read_to_string(dir.path().join("report.md")).unwrap();
+    assert!(
+        report.contains("## Metadata") && report.contains("EXIF (no GPS)"),
+        "{report}"
+    );
+    let html = std::fs::read_to_string(dir.path().join("index.html")).unwrap();
+    let (_, section) = html
+        .split_once(">Metadata</h2>")
+        .expect("the page has the Metadata section");
+    assert!(
+        !section.contains("<img"),
+        "pictures in the Metadata section"
+    );
+    assert!(section.contains("orientation 1"), "no report line");
+    assert!(!html.contains("http://") && !html.contains("https://"));
+}
+
+#[test]
+fn ac_cli_005_2_a_wrong_metadata_expectation_fails() {
+    let dir = temp();
+    let results = run_s10_rotated_metadata(dir.path());
+    let r = results
+        .iter()
+        .find(|r| r.row.output.name == "jpeg-keep-all")
+        .unwrap();
+    let opened = check::open_input(&r.row.input, &check::samples_dir()).unwrap();
+    let source = opened.source.unwrap();
+    let path = dir.path().join(r.file.as_ref().unwrap());
+    let resolved = r.resolved.as_ref().unwrap();
+    // As the row says, the result is right.
+    let right = check::metadata::check(&path, &source, &r.row.output, resolved);
+    assert_eq!(right.problems, Vec::<String>::new());
+    // A Keep all result, expected to have no GPS or to have nothing at all,
+    // or to have another DPI, names the kind that is wrong.
+    let mut but_gps = r.row.output.clone();
+    but_gps.metadata = Metadata::KeepAllButGps;
+    let mut remove_all = r.row.output.clone();
+    remove_all.metadata = Metadata::RemoveAll;
+    let mut other_dpi = r.row.output.clone();
+    other_dpi.dpi = Some(300);
+    let mut failed = Vec::new();
+    for (wrong, kind) in [
+        (&but_gps, "GPS"),
+        (&remove_all, "XMP"),
+        (&remove_all, "EXIF"),
+        (&other_dpi, "DPI"),
+    ] {
+        let found = check::metadata::check(&path, &source, wrong, resolved);
+        assert!(
+            found
+                .problems
+                .iter()
+                .any(|p| p.starts_with("metadata: ") && p.contains(kind)),
+            "{kind}: {:?}",
+            found.problems
+        );
+        failed.extend(found.problems);
+    }
+    // The problems fail the row and show in report.md.
+    let mut row = results
+        .into_iter()
+        .find(|x| x.row.output.name == "jpeg-keep-all")
+        .unwrap();
+    row.evaluation.problems.extend(failed);
+    assert!(!row.passed());
+    check::write_report(dir.path(), &[row]).unwrap();
+    let report = std::fs::read_to_string(dir.path().join("report.md")).unwrap();
+    assert!(
+        report.contains("**FAIL**") && report.contains("metadata: ") && report.contains("1 failed"),
+        "{report}"
     );
 }
