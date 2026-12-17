@@ -79,7 +79,9 @@ the block rather than drop it, so that IPTC survives.)_
 
 **Keep all but GPS** is **Keep all** without location: the core removes the
 GPS IFD (`exif-ifd3-*`, D-3.2) and, in XMP, every GPS property of the EXIF
-schema (`exif:GPS…`). (Owner decision, 2026-12-15, for XMP.)
+schema (`exif:GPS…`), wherever it is: also inside structures such as the
+IPTC Extension's `Iptc4xmpExt:LocationShown` and `LocationCreated`. (Owner
+decision, 2026-12-15, for XMP; 2026-12-17, for nested properties.)
 
 **Acceptance criteria**
 
@@ -89,6 +91,10 @@ schema (`exif:GPS…`). (Owner decision, 2026-12-15, for XMP.)
 - **AC-META-003.2** A copy of S10 whose XMP the test gives `exif:GPSLatitude`
   and `exif:GPSLongitude` written with **Keep all but GPS** has XMP without
   any `exif:GPS…` property, and with its other properties.
+- **AC-META-003.3** A copy of S10 whose XMP the test gives an
+  `Iptc4xmpExt:LocationShown` location with `exif:GPSLatitude`,
+  `exif:GPSLongitude` and `Iptc4xmpExt:City` written with **Keep all but
+  GPS** has the location's city and no `exif:GPS…` property at any depth.
 
 ## REQ-META-004: Remove all
 
@@ -192,7 +198,11 @@ result (_my calls_, except where noted):
 - **XMP** (owner decision, 2026-12-15, to edit it): the core removes the source's gain map
   description (the `hdrgm` and Google `GContainer` schemas), Adobe's HDR
   description (the `hdr` schema), and `xmpNote:HasExtendedXMP`, since
-  libvips doesn't copy extended XMP; it sets `tiff:Orientation` to 1
+  libvips doesn't copy extended XMP, and the source's size and resolution
+  (`tiff:ImageWidth`, `tiff:ImageLength`, `tiff:XResolution`,
+  `tiff:YResolution`, `tiff:ResolutionUnit`, `exif:PixelXDimension`,
+  `exif:PixelYDimension`), which EXIF states for the result (owner
+  decision, 2026-12-17); it sets `tiff:Orientation` to 1
   (REQ-META-005) and removes GPS for **Keep all but GPS** (REQ-META-003).
   A gain map JPEG result's gain map is described by its ISO 21496-1
   metadata, not by XMP (REQ-META-008).
@@ -209,6 +219,9 @@ result (_my calls_, except where noted):
   without `hdrgm` or `GContainer` properties; S3 written as an SDR JPEG with
   **Keep all** has XMP without `hdr` properties; S10 written with **Keep
   all** has XMP without `xmpNote:HasExtendedXMP`.
+- **AC-META-007.5** A copy of S10 whose XMP the test gives the size and
+  resolution properties listed above written with **Keep all** in every
+  format has XMP without any of them, and with its other properties.
 
 ## REQ-META-008: XMP in gain map JPEGs
 
@@ -246,6 +259,9 @@ called with `keep` including `Gainmap`, since it fails otherwise (LV-21).
 - **AC-META-008.5** A source whose cleaned XMP is over 64 KB, written with
   **Keep all**, gives a JPEG and a gain map JPEG without XMP but with their
   other metadata, and a PNG with the whole packet.
+- **AC-META-008.6** The MPF data of a gain map JPEG result whose XMP the
+  core inserted or removed (S5 and S7 with **Keep all** and **Remove all**)
+  gives the base image's real size and the gain map's real offset.
 
 ## Open questions
 
