@@ -1,6 +1,7 @@
 # CLI
 
-> Status: **Approved** (owner, 2026-12-15)
+> Status: **Approved** (owner, 2026-12-15); the changes for profiles and
+> batches (REQ-CLI-001, 002, 003, 006 and 007, step 4) approved 2026-12-17
 
 This file covers the command-line tool that runs the core without a UI. It
 is a **test tool, not a product** (vision, "not now"; MVP, target users): it
@@ -21,8 +22,8 @@ the same defaults, ranges and errors; this file only names them.
 
 The CLI is a binary, `light-accretor-cli`, built from the workspace with
 `cargo build` and run from the repository on Windows and Linux, with the
-libvips of REQ-REL-003 and REQ-REL-004. It has three commands, `inspect`,
-`convert` and `check`, plus `--help` and `--version` (the app's version and
+libvips of REQ-REL-003 and REQ-REL-004. It has five commands, `inspect`,
+`convert`, `check`, `profile` and `run`, plus `--help` and `--version` (the app's version and
 libvips'). Errors go to stderr; the exit code is 0 when everything
 succeeded, 1 when any source image or check failed, and 2 for a usage error,
 which includes an unknown setting or a value outside its range
@@ -50,7 +51,7 @@ is a file and a one-off check is a command line.)_
 
 | Key | Values | Requirement |
 | --- | --- | --- |
-| `name` | text; part of the result's file name | – |
+| `name` | text; part of the result's file name | REQ-PROF-002 |
 | `format` | `png`, `jpeg`, `jxl`, `avif`, `webp` | REQ-FMT-005 |
 | `primaries` | `keep`, `srgb`, `display-p3`, `bt2020` | REQ-FMT-006 |
 | `srgb-profile` | `true`, `false` | REQ-FMT-005 |
@@ -68,6 +69,8 @@ is a file and a one-off check is a command line.)_
 | `dpi` | 1–9999 | REQ-META-006 |
 | `hdr` | `hlg`, `pq` (PNG, AVIF, JPEG XL), `gain-map` (JPEG), `sdr`; the default depends on the format | REQ-HDR-001 |
 | `knee` | 0.25–0.95, in steps of 0.05 | REQ-HDR-003 |
+| `pattern` | the result's file name without extension, with tokens | REQ-BATCH-002 |
+| `folder` | a folder, relative to the source image's or absolute | REQ-BATCH-003 |
 
 An example, as a file and as a command line (PowerShell):
 
@@ -106,7 +109,9 @@ light-accretor-cli convert samples/fh.png --out out --set format=webp --set fit=
 `light-accretor-cli convert <path>... --out <folder> [--settings <file>]
 [--set <key>=<value>]...` processes each source image with each output and
 writes the result to `<folder>/<file name without extension>-<output
-name>.<extension>`, creating the folder. A path that is a folder adds the
+name>.<extension>`, creating the folder; an output's `pattern`
+(REQ-BATCH-002) replaces that file name, and its `folder` is ignored, since
+`--out` gives the folder. A path that is a folder adds the
 supported files directly inside it, not those in its subfolders, and skips
 the others without an error (the MVP's rule for batches). An existing
 result is
@@ -223,3 +228,59 @@ The metadata section has nothing to look at; its checks are automated.
   server, and shows each result above its reference with the report's line.
 - **AC-CLI-005.4** The owner's browser check passes on Windows (exit
   criterion 3). _(Checked by the owner, not by a test.)_
+
+## REQ-CLI-006: `profile`
+
+`light-accretor-cli profile` manages the profiles of REQ-PROF in the app's
+configuration folder (REQ-PROF-004), or in the folder given by
+`--profiles <folder>`, which every subcommand takes:
+
+| Command | Does |
+| --- | --- |
+| `profile list` | lists the profiles by name, with their outputs, and reports the files that can't be read |
+| `profile show <name>` | prints the profile as its TOML file holds it, and the problems of invalid outputs |
+| `profile save <name> --settings <file>` | creates the profile, or replaces all its outputs, with the outputs of a settings file (REQ-CLI-002) |
+| `profile rename <name> <new name>` | renames it |
+| `profile duplicate <name>` | duplicates it (REQ-PROF-003) |
+| `profile delete <name>` | deletes it, without asking: this is a test tool |
+
+Names are matched ignoring letter case. Editing single outputs is left to
+the UI; the core's tests cover it directly. _(My call.)_
+
+**Acceptance criteria**
+
+- **AC-CLI-006.1** `profile save Blog --settings <file>` with the example
+  file of REQ-CLI-002, then `profile show blog`, prints a profile named
+  `Blog` with the outputs `thumb` and `print` and only the keys the file
+  sets.
+- **AC-CLI-006.2** `profile duplicate Blog`, then `profile list`, lists
+  `Blog` and `Blog copy`; `profile delete "Blog copy"` leaves `Blog`.
+- **AC-CLI-006.3** `profile save` with a settings file whose output is
+  named `a/b` exits with 2 and creates no profile.
+
+## REQ-CLI-007: `run`
+
+`light-accretor-cli run --profile <name> <path>... [--profiles <folder>]
+[--existing overwrite|skip]` runs a profile on a batch (REQ-BATCH): the
+paths are added as REQ-BATCH-001 says, the checks of REQ-BATCH-004 run,
+and the results are written to the places the outputs' folders and patterns
+give. It prints a line per result as it is written, with the progress counts
+of REQ-BATCH-005, and the summary of REQ-BATCH-007.
+
+When results already exist and `--existing` isn't given, it lists them and
+exits with 1 without writing anything; that is the **Cancel** answer.
+Ctrl+C cancels the run as REQ-BATCH-006 says. The exit code is 0 when every
+result was written or skipped, 1 when the checks stopped the run or any
+result failed or wasn't run. _(My call.)_
+
+**Acceptance criteria**
+
+- **AC-CLI-007.1** `run --profile Web samples/android2.jpg samples/fh.png`,
+  with the profile of AC-BATCH-005.1 copied with its samples to a temporary
+  folder, writes the four results next to them, prints four result lines
+  and a summary of 4 written, and exits with 0.
+- **AC-CLI-007.2** Running it again exits with 1, lists the four existing
+  results and changes nothing; with `--existing skip` the summary counts 4
+  skipped and the exit code is 0; with `--existing overwrite`, 4 written.
+- **AC-CLI-007.3** A profile with a collision (AC-BATCH-004.2) exits with 1,
+  prints the collision and writes nothing.
