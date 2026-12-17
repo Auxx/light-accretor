@@ -33,7 +33,7 @@ area 4):
 | Kind | **Keep all** | **Keep all but GPS** | **Remove all** |
 | --- | --- | --- | --- |
 | EXIF | kept, without its thumbnail | kept, without GPS and its thumbnail | only the resolution, when the result has a DPI and isn't a PNG (REQ-META-006), with orientation 1 and the technical tags libvips adds (REQ-META-004) |
-| XMP | kept, cleaned (REQ-META-007) | kept, cleaned, without GPS | none; a gain map JPEG keeps only its own gain map XMP |
+| XMP | kept, cleaned (REQ-META-007) | kept, cleaned, without GPS | none (REQ-META-008) |
 | IPTC | kept in JPEG results; other formats can't hold it (D-3.2) | the same | none |
 | Colour metadata (ICC profile, CICP) | the result's own (REQ-FMT-005), never the source's | the same | the same |
 | DPI | as REQ-META-006 | the same | the same |
@@ -94,7 +94,8 @@ schema (`exif:GPS…`). (Owner decision, 2026-12-15, for XMP.)
 
 **Remove all** removes all metadata except what the result needs: its colour
 metadata (REQ-FMT-005), its DPI (REQ-META-006) and, in a gain map JPEG, the
-gain map's own metadata (REQ-META-008). For DPI in formats other than PNG,
+gain map's own metadata (ISO 21496-1, written by libultrahdr; REQ-META-008).
+For DPI in formats other than PNG,
 EXIF is cut down to the resolution alone (D-3.2, LV-22); libvips adds the
 orientation, which is 1 (REQ-META-005), and the tags its EXIF writer
 always adds, which describe the image's encoding and carry nothing
@@ -193,7 +194,8 @@ result (_my calls_, except where noted):
   description (the `hdr` schema), and `xmpNote:HasExtendedXMP`, since
   libvips doesn't copy extended XMP; it sets `tiff:Orientation` to 1
   (REQ-META-005) and removes GPS for **Keep all but GPS** (REQ-META-003).
-  A gain map JPEG result then gets its own gain map XMP (REQ-META-008).
+  A gain map JPEG result's gain map is described by its ISO 21496-1
+  metadata, not by XMP (REQ-META-008).
 
 **Acceptance criteria**
 
@@ -215,22 +217,24 @@ A gain map JPEG result keeps its XMP (D-3.3). libvips loses it twice:
 doesn't write it (LV-21). So the core reads a source's XMP itself (with
 `jpegload` or its own parser) when the source is a gain map JPEG, applies
 the preset and the cleaning of REQ-META-007, and inserts the result into
-the finished file as one XMP segment, merged with the `hdrgm` XMP that
-libultrahdr writes. `uhdrsave` is always called with `keep` including
-`Gainmap`, since it fails otherwise (LV-21).
+the finished file as one XMP segment in the base image, replacing any XMP
+segment there. libultrahdr 2.0.2 writes no XMP of its own: the gain map is
+described only by its ISO 21496-1 metadata, so the result's XMP is the kept
+XMP alone, and with **Remove all** a gain map JPEG has no XMP. (Owner
+decision, 2026-12-17: the core writes no `hdrgm` XMP.) `uhdrsave` is always
+called with `keep` including `Gainmap`, since it fails otherwise (LV-21).
 
 **Acceptance criteria**
 
 - **AC-META-008.1** S5 written as a gain map JPEG with **Keep all** has one
-  XMP packet with S5's `xmpMM:DocumentID` and the result's `hdrgm:Version`,
+  XMP packet with S5's `xmpMM:DocumentID` and without `hdrgm` properties,
   and it loads with its gain map.
 - **AC-META-008.2** S5 converted to an AVIF with **Keep all** has S5's
   `xmpMM:DocumentID` in its XMP (read with `jpegload` from the source, not
   lost by `uhdrload`).
 - **AC-META-008.3** S7 (XMP with `xmp:CreatorTool` HDRFrame) written as a gain
-  map JPEG with **Keep all** has XMP with `xmp:CreatorTool` and
-  `hdrgm:Version`; with **Remove all**, its XMP has the `hdrgm` properties
-  only, and it loads with its gain map.
+  map JPEG with **Keep all** has XMP with `xmp:CreatorTool`; with **Remove
+  all**, it has no XMP. Both load with their gain maps.
 - **AC-META-008.4** The XMP of AC-META-008.1 survives on both runners: it is
   written by the core, not by libultrahdr, whose behaviour differs between
   versions (LV-21).
