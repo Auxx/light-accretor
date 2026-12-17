@@ -157,6 +157,8 @@ that cite them.
   `ac_<area>_<nnn>_<n>_…`, which cite `AC-<AREA>-NNN.N`. `spikes/` and
   `target/` are not read.
 
+The PR checks run it on every pull request (AC-REL-001.9).
+
 **Acceptance criteria**
 
 - **AC-DEV-005.1** An ID defined twice is an error that names both places.

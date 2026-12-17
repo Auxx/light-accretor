@@ -1,6 +1,8 @@
-# PR checks (REQ-REL-001): the pull request title, then the version check, the
-# pin check, formatting, Clippy and the tests on Windows and Linux, for every
-# pull request and every push to master.
+# PR checks (REQ-REL-001): the pull request title, then the document IDs, and
+# the code checks (the version check, the pin check, formatting, Clippy and
+# the tests) on Windows and Linux. A pull request that changes only
+# documentation skips the code checks (AC-REL-001.8); a push to master always
+# runs them.
 name: checks
 
 on:
@@ -42,10 +44,63 @@ jobs:
             exit 1
           fi
 
-  windows:
-    # After the title check; on a push to master that check is skipped.
+  # Whether the code checks run: on a pull request, if any file it changes,
+  # or renames from, is not documentation (under docs/, or *.md). The files
+  # are read from the API, which lists at most 3000; a longer list runs them.
+  changes:
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - name: Look for changed code files
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "A push to master: the code checks run."
+            echo code=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)')
+          count=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json changedFiles --jq .changedFiles)
+          code=$(printf '%s\n' "$files" | grep -Ev '^docs/|\.md$|^$' || true)
+          if [ "$count" -ge 3000 ]; then
+            echo "$count changed files, more than the API lists: the code checks run."
+            echo code=true >> "$GITHUB_OUTPUT"
+          elif [ -n "$code" ]; then
+            echo "Changed files other than documentation:"
+            printf '%s\n' "$code"
+            echo code=true >> "$GITHUB_OUTPUT"
+          else
+            echo "Only documentation changed: the code checks are skipped."
+            echo code=false >> "$GITHUB_OUTPUT"
+          fi
+
+  # The document IDs (AC-REL-001.9), on every pull request and push. xtask
+  # needs no libvips, and the check doesn't depend on the platform.
+  doc-ids:
     needs: pr-title
     if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      # The toolchain pinned in rust-toolchain.toml installs on first use.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Document IDs
+        run: cargo xtask doc-ids
+
+  windows:
+    # After the title check; on a push to master that check is skipped.
+    needs: [pr-title, changes]
+    if: ${{ !failure() && !cancelled() && needs.changes.outputs.code == 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -83,8 +138,8 @@ jobs:
         run: cargo test --workspace
 
   linux:
-    needs: pr-title
-    if: ${{ !failure() && !cancelled() }}
+    needs: [pr-title, changes]
+    if: ${{ !failure() && !cancelled() && needs.changes.outputs.code == 'true' }}
     # The prefix in the cache is built for this image (REQ-REL-003).
     runs-on: ubuntu-24.04
     steps:

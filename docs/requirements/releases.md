@@ -34,6 +34,15 @@ them, on a pull request, a title check fails if the title is in the
 _Conventional Commits_ style, since titles become the commits on `master` that
 the changelog is made from. _(My call, following Kinoteka.)_
 
+Everything but the title check, the **code checks**, runs only when a change
+can affect it. A pull request whose changed files are all documentation
+(files under `docs/`, and Markdown files, `*.md`, anywhere in the repository)
+skips the code checks; any other changed file runs them, the workflows,
+scripts, pins, samples and Cargo files included. A push to `master` always
+runs them. Every pull request and every push to `master` also runs the
+document ID check (REQ-DEV-005), on the Linux runner only, since it doesn't
+depend on the platform. (Owner decision, 2026-12-17.)
+
 The Rust toolchain is pinned in `rust-toolchain.toml` (with `rustfmt` and
 `clippy`), so that the runners and developers format and lint with the same
 version. The spikes are separate Cargo packages outside the workspace and are
@@ -41,9 +50,10 @@ not checked. _(My call.)_
 
 **Acceptance criteria**
 
-- **AC-REL-001.1** Opening or updating a pull request, and pushing to
-  `master`, each start the PR checks on both a Windows and a Linux runner.
-- **AC-REL-001.2** On each runner the PR checks run `cargo fmt --check`,
+- **AC-REL-001.1** Opening or updating a pull request that changes a file
+  other than documentation, and pushing to `master`, each start the code
+  checks on both a Windows and a Linux runner.
+- **AC-REL-001.2** On each runner the code checks run `cargo fmt --check`,
   `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace`, the version check and the pin check, and fail if
   any one of them fails.
@@ -72,6 +82,15 @@ not checked. _(My call.)_
   starts with a lowercase type, an optional scope in brackets, an optional `!`
   and `: ` (such as `fix:` or `feat(ui):`), it fails and the other checks do
   not run. A push to `master` has no title check.
+- **AC-REL-001.8** A pull request that changes only documentation (files
+  under `docs/` and `*.md` files) runs the title check and the document ID
+  check; the code checks are reported as skipped, not failed. A file renamed
+  out of documentation, or into it from elsewhere, counts as a change to a
+  file other than documentation.
+- **AC-REL-001.9** Every pull request and every push to `master` runs
+  `cargo xtask doc-ids` (REQ-DEV-005) on the Linux runner, after the title
+  check on a pull request, and fails if it finds an error. It needs no
+  libvips.
 
 ## REQ-REL-002: Pinned libvips
 
