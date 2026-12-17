@@ -265,7 +265,16 @@ pub struct Output {
     pub metadata: Metadata,
     /// REQ-META-006 (part 3); `None` keeps the source's.
     pub dpi: Option<u32>,
+    /// The file name pattern of the results, without the extension
+    /// (REQ-BATCH-002); the default is `{name}-{output}`.
+    pub pattern: String,
+    /// The folder of the results, relative to the source image's folder or
+    /// absolute; empty means the source's own folder (REQ-BATCH-003).
+    pub folder: String,
 }
+
+/// The default file name pattern (REQ-BATCH-002).
+pub const DEFAULT_PATTERN: &str = "{name}-{output}";
 
 impl Output {
     /// An output with every setting at its default.
@@ -286,6 +295,8 @@ impl Output {
             knee: 0.75,
             metadata: Metadata::KeepAllButGps,
             dpi: None,
+            pattern: DEFAULT_PATTERN.to_string(),
+            folder: String::new(),
         }
     }
 
@@ -319,16 +330,26 @@ impl Output {
     /// source (REQ-FMT-008, REQ-SIZE-001, REQ-HDR-001, REQ-HDR-003,
     /// REQ-META-006).
     pub fn validate(&self) -> Result<()> {
-        let err = |key: &str, msg: String| Err(Error::setting(&self.name, key, msg));
+        match self.check().into_iter().next() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
+    /// Every problem `validate` finds, one per key, in the order of the
+    /// keys.
+    fn check(&self) -> Vec<Error> {
+        let mut found = Vec::new();
+        let mut err = |key: &str, msg: String| found.push(Error::setting(&self.name, key, msg));
         if let Some(q) = self.quality
             && !(1..=100).contains(&q)
         {
-            return err("quality", format!("{q} is outside 1–100"));
+            err("quality", format!("{q} is outside 1–100"));
         }
         if let (Some(e), Some((lo, hi, _))) = (self.effort, self.format.effort_range())
             && !(lo..=hi).contains(&e)
         {
-            return err(
+            err(
                 "effort",
                 format!("{e} is outside {lo}–{hi} for {}", self.format),
             );
@@ -336,7 +357,7 @@ impl Output {
         if let BitDepth::Bits(b) = self.bit_depth
             && !self.format.bit_depths().contains(&b)
         {
-            return err(
+            err(
                 "bit-depth",
                 format!(
                     "{b} isn't available for {}; it allows {}",
@@ -345,45 +366,43 @@ impl Output {
                 ),
             );
         }
-        let length = |key: &str, v: u32| {
-            if (1..=65535).contains(&v) {
-                Ok(())
-            } else {
-                Err(Error::setting(
-                    &self.name,
-                    key,
-                    format!("{v} is outside 1–65535"),
-                ))
+        if let Fit::Box {
+            width: None,
+            height: None,
+        } = self.fit
+        {
+            err("width", "a box needs a width, a height or both".into());
+        }
+        let mut length = |key: &str, v: u32| {
+            if !(1..=65535).contains(&v) {
+                err(key, format!("{v} is outside 1–65535"));
             }
         };
         match self.fit {
             Fit::None => {}
             Fit::Box { width, height } => {
-                if width.is_none() && height.is_none() {
-                    return err("width", "a box needs a width, a height or both".into());
-                }
                 if let Some(w) = width {
-                    length("width", w)?;
+                    length("width", w);
                 }
                 if let Some(h) = height {
-                    length("height", h)?;
+                    length("height", h);
                 }
             }
-            Fit::LongEdge(n) => length("long-edge", n)?,
+            Fit::LongEdge(n) => length("long-edge", n),
             Fit::Percent(p) => {
                 if !(1..=100).contains(&p) {
-                    return err("percent", format!("{p} is outside 1–100"));
+                    err("percent", format!("{p} is outside 1–100"));
                 }
             }
             Fit::Fill { width, height } => {
-                length("width", width)?;
-                length("height", height)?;
+                length("width", width);
+                length("height", height);
             }
         }
         if let Some(h) = self.hdr {
             let (choices, _) = self.format.hdr_choices();
             if !choices.contains(&h) {
-                return err(
+                err(
                     "hdr",
                     format!(
                         "{} isn't available for {}; it allows {}",
@@ -402,7 +421,7 @@ impl Output {
         if !(0.25 - 1e-9..=0.95 + 1e-9).contains(&self.knee)
             || (self.knee - steps * 0.05).abs() > 1e-9
         {
-            return err(
+            err(
                 "knee",
                 format!(
                     "{} is outside 0.25–0.95 or not a multiple of 0.05",
@@ -413,36 +432,66 @@ impl Output {
         if let Some(d) = self.dpi
             && !(1..=9999).contains(&d)
         {
-            return err("dpi", format!("{d} is outside 1–9999"));
+            err("dpi", format!("{d} is outside 1–9999"));
         }
-        Ok(())
+        found
     }
 
     /// Builds an output from the CLI's keys and values (REQ-CLI-002), in
     /// order; later values win. `name` is used when the pairs give none.
     pub fn from_pairs(name: &str, pairs: &[(String, String)]) -> Result<Output> {
+        let (output, problems) = Output::build(name, pairs);
+        match problems.into_iter().next() {
+            Some(e) => Err(e),
+            None => Ok(output),
+        }
+    }
+
+    /// Every problem of an output's pairs, each an `Error::Setting` naming
+    /// the output and the key; empty when `from_pairs` would succeed.
+    /// Each key is checked on its own, so that two bad keys give two
+    /// problems.
+    pub fn problems(name: &str, pairs: &[(String, String)]) -> Vec<Error> {
+        Output::build(name, pairs).1
+    }
+
+    /// The one path of `from_pairs` and `problems`: the output (only
+    /// meaningful when there are no problems) and every problem found.
+    fn build(name: &str, pairs: &[(String, String)]) -> (Output, Vec<Error>) {
         let name = pairs
             .iter()
             .rev()
             .find(|(k, _)| k == "name")
-            .map(|(_, v)| v.clone())
-            .unwrap_or_else(|| name.to_string());
+            .map(|(_, v)| v.as_str())
+            .unwrap_or(name)
+            .trim()
+            .to_string();
         let err = |key: &str, msg: String| Error::setting(&name, key, msg);
+        let mut problems: Vec<Error> = Vec::new();
         let format = match pairs.iter().rev().find(|(k, _)| k == "format") {
-            Some((_, v)) => Format::parse(v).ok_or_else(|| {
-                err(
-                    "format",
-                    format!("{v:?} isn't one of png, jpeg, jxl, avif, webp"),
-                )
-            })?,
+            Some((_, v)) => {
+                let format = Format::parse(v);
+                if format.is_none() {
+                    problems.push(err(
+                        "format",
+                        format!("{v:?} isn't one of png, jpeg, jxl, avif, webp"),
+                    ));
+                }
+                format
+            }
             None => {
-                return Err(err(
+                problems.push(err(
                     "format",
                     "missing; one of png, jpeg, jxl, avif, webp".into(),
                 ));
+                None
             }
         };
-        let mut o = Output::new(&name, format);
+        // REQ-PROF-002: the name rules.
+        if let Err(Error::Name(rule)) = check_output_name(&name) {
+            problems.push(err("name", rule));
+        }
+        let mut o = Output::new(&name, format.unwrap_or(Format::Png));
         let mut fit: Option<String> = None;
         let (mut width, mut height, mut long_edge, mut percent) = (None, None, None, None);
 
@@ -462,10 +511,19 @@ impl Output {
             u8::try_from(n).map_err(|_| err(key, format!("{n} is out of range")))
         };
 
-        for (key, v) in pairs {
+        let mut apply = |key: &String, v: &String| -> Result<()> {
             let v = v.as_str();
             match key.as_str() {
                 "name" | "format" => {}
+                "pattern" => {
+                    // REQ-BATCH-002: the pattern rules.
+                    if let Err(Error::Name(rule)) = check_pattern(v) {
+                        return Err(err(key, rule));
+                    }
+                    o.pattern = v.to_string();
+                }
+                // REQ-BATCH-003: any text.
+                "folder" => o.folder = v.to_string(),
                 "primaries" => {
                     o.primaries = match v {
                         "keep" => PrimariesSetting::Keep,
@@ -554,81 +612,227 @@ impl Output {
                 }
                 _ => return Err(err(key, "unknown setting".into())),
             }
+            Ok(())
+        };
+        for (key, v) in pairs {
+            if let Err(e) = apply(key, v) {
+                problems.push(e);
+            }
         }
 
         let need = |key: &str, v: Option<u32>, fit: &str| {
             v.ok_or_else(|| err(key, format!("missing; fit {fit} needs it")))
         };
+        // A fit that can't be built stays `Fit::None`; its problem is
+        // already in the list.
         o.fit = match fit.as_deref() {
             None | Some("none") => Fit::None,
             Some("box") => Fit::Box { width, height },
-            Some("long-edge") => Fit::LongEdge(need("long-edge", long_edge, "long-edge")?),
-            Some("percent") => Fit::Percent(need("percent", percent, "percent")?),
-            Some("fill") => Fit::Fill {
-                width: need("width", width, "fill")?,
-                height: need("height", height, "fill")?,
+            Some("long-edge") => match need("long-edge", long_edge, "long-edge") {
+                Ok(n) => Fit::LongEdge(n),
+                Err(e) => {
+                    problems.push(e);
+                    Fit::None
+                }
+            },
+            Some("percent") => match need("percent", percent, "percent") {
+                Ok(n) => Fit::Percent(n),
+                Err(e) => {
+                    problems.push(e);
+                    Fit::None
+                }
+            },
+            Some("fill") => match (need("width", width, "fill"), need("height", height, "fill")) {
+                (Ok(width), Ok(height)) => Fit::Fill { width, height },
+                (w, h) => {
+                    problems.extend(w.err());
+                    problems.extend(h.err());
+                    Fit::None
+                }
             },
             Some(v) => {
-                return Err(err(
+                problems.push(err(
                     "fit",
                     format!("{v:?} isn't one of none, box, long-edge, percent, fill"),
                 ));
+                Fit::None
             }
         };
-        o.validate()?;
-        Ok(o)
+        // The ranges depend on the format, so they wait for a known one;
+        // a fit that couldn't be built is already a problem of its own.
+        if format.is_some() {
+            problems.extend(o.check());
+        }
+        (o, problems)
     }
 }
+
+/// Every key an output can set, as `Output::build` knows them (REQ-CLI-002).
+pub const KEYS: &[&str] = &[
+    "name",
+    "format",
+    "pattern",
+    "folder",
+    "primaries",
+    "srgb-profile",
+    "background",
+    "quality",
+    "lossless",
+    "bit-depth",
+    "effort",
+    "fit",
+    "width",
+    "height",
+    "long-edge",
+    "percent",
+    "anchor",
+    "metadata",
+    "dpi",
+    "hdr",
+    "knee",
+];
 
 /// The outputs of a settings file (TOML, one `[[output]]` table per
 /// output) and `--set` options, which apply to every output and win over
 /// the file (REQ-CLI-002). Without a file, the options describe one output
 /// named `out`.
 pub fn parse_outputs(file: Option<&str>, set: &[(String, String)]) -> Result<Vec<Output>> {
-    let err = |message: String| Error::setting("settings file", "-", message);
-    let mut tables: Vec<(String, Vec<(String, String)>)> = Vec::new();
-    match file {
-        Some(text) => {
-            let doc: toml::Table = toml::from_str(text).map_err(|e| err(e.to_string()))?;
-            if let Some(key) = doc.keys().find(|k| *k != "output") {
-                return Err(err(format!(
-                    "unknown table or key {key:?}; expected [[output]]"
-                )));
-            }
-            let Some(toml::Value::Array(list)) = doc.get("output") else {
-                return Err(err("no [[output]] tables".into()));
-            };
-            for (i, item) in list.iter().enumerate() {
-                let table = item
-                    .as_table()
-                    .ok_or_else(|| err(format!("output {} isn't a table", i + 1)))?;
-                let mut pairs = Vec::new();
-                for (k, v) in table {
-                    let v = match v {
-                        toml::Value::String(s) => s.clone(),
-                        toml::Value::Integer(n) => n.to_string(),
-                        toml::Value::Float(f) => f.to_string(),
-                        toml::Value::Boolean(b) => b.to_string(),
-                        other => return Err(err(format!("{k} = {other}: not a plain value"))),
-                    };
-                    pairs.push((k.clone(), v));
-                }
-                let name = pairs
-                    .iter()
-                    .find(|(k, _)| k == "name")
-                    .map(|(_, v)| v.clone())
-                    .unwrap_or_else(|| format!("output{}", i + 1));
-                tables.push((name, pairs));
-            }
-        }
-        None => tables.push(("out".into(), Vec::new())),
-    }
+    let tables = match file {
+        Some(text) => parse_output_pairs(text)?,
+        None => vec![("out".to_string(), Vec::new())],
+    };
     let mut outputs = Vec::new();
     for (name, mut pairs) in tables {
         pairs.extend(set.iter().cloned());
         outputs.push(Output::from_pairs(&name, &pairs)?);
     }
     Ok(outputs)
+}
+
+/// An output's name and its key-value pairs, as a settings file gives them.
+pub type OutputPairs = (String, Vec<(String, String)>);
+
+/// The `[[output]]` tables of a settings file as the file gives them: each
+/// output's name (`output<n>` without one) and its pairs, `name` included
+/// (REQ-CLI-002, REQ-CLI-006).
+pub fn parse_output_pairs(text: &str) -> Result<Vec<OutputPairs>> {
+    let err = |message: String| Error::setting("settings file", "-", message);
+    let mut tables = Vec::new();
+    let doc: toml::Table = toml::from_str(text).map_err(|e| err(e.to_string()))?;
+    if let Some(key) = doc.keys().find(|k| *k != "output") {
+        return Err(err(format!(
+            "unknown table or key {key:?}; expected [[output]]"
+        )));
+    }
+    let Some(toml::Value::Array(list)) = doc.get("output") else {
+        return Err(err("no [[output]] tables".into()));
+    };
+    for (i, item) in list.iter().enumerate() {
+        let table = item
+            .as_table()
+            .ok_or_else(|| err(format!("output {} isn't a table", i + 1)))?;
+        let mut pairs = Vec::new();
+        for (k, v) in table {
+            let v = match v {
+                toml::Value::String(s) => s.clone(),
+                toml::Value::Integer(n) => n.to_string(),
+                toml::Value::Float(f) => f.to_string(),
+                toml::Value::Boolean(b) => b.to_string(),
+                other => return Err(err(format!("{k} = {other}: not a plain value"))),
+            };
+            pairs.push((k.clone(), v));
+        }
+        let name = pairs
+            .iter()
+            .find(|(k, _)| k == "name")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| format!("output{}", i + 1));
+        tables.push((name, pairs));
+    }
+    Ok(tables)
+}
+
+/// REQ-PROF-002's output name rules; `Err` names the rule.
+///
+/// It checks the name with spaces at both ends removed, which callers
+/// store (REQ-PROF-002). The rules are the
+/// same on every platform, so that a profile works the same on both.
+pub fn check_output_name(name: &str) -> Result<()> {
+    let name = name.trim();
+    if !(1..=50).contains(&name.chars().count()) {
+        return Err(Error::Name(format!(
+            "{name:?}: an output name must be 1–50 characters"
+        )));
+    }
+    check_characters(name, "an output name")?;
+    if name.ends_with('.') {
+        return Err(Error::Name(format!(
+            "{name:?}: a name may not end with a dot"
+        )));
+    }
+    let stem = name.split('.').next().unwrap_or(name).to_uppercase();
+    const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix)
+            .is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
+    };
+    if RESERVED.contains(&stem.as_str()) || numbered("COM") || numbered("LPT") {
+        return Err(Error::Name(format!(
+            "{name:?}: {stem} is a name Windows reserves"
+        )));
+    }
+    Ok(())
+}
+
+/// REQ-BATCH-002's pattern rules; `Err` names the rule.
+pub fn check_pattern(pattern: &str) -> Result<()> {
+    const TOKENS: [&str; 4] = ["name", "output", "width", "height"];
+    if !(1..=100).contains(&pattern.chars().count()) {
+        return Err(Error::Name(format!(
+            "{pattern:?}: a pattern must be 1–100 characters"
+        )));
+    }
+    check_characters(pattern, "a pattern")?;
+    let mut rest = pattern;
+    while let Some(i) = rest.find(['{', '}']) {
+        if rest[i..].starts_with('}') {
+            return Err(Error::Name(format!(
+                "{pattern:?}: a }} must close a token such as {{name}}"
+            )));
+        }
+        let after = &rest[i + 1..];
+        let Some(end) = after
+            .find(['{', '}'])
+            .filter(|&e| after[e..].starts_with('}'))
+        else {
+            return Err(Error::Name(format!(
+                "{pattern:?}: a {{ must open a token such as {{name}}"
+            )));
+        };
+        let token = &after[..end];
+        if !TOKENS.contains(&token) {
+            return Err(Error::Name(format!(
+                "{pattern:?}: unknown token {{{token}}}; the tokens are {{name}}, {{output}}, {{width}}, {{height}}"
+            )));
+        }
+        rest = &after[end + 1..];
+    }
+    Ok(())
+}
+
+/// The characters an output name and a pattern may not have (REQ-PROF-002).
+fn check_characters(text: &str, what: &str) -> Result<()> {
+    for c in text.chars() {
+        if c.is_control() {
+            return Err(Error::Name(format!(
+                "{text:?}: {what} may not contain control characters"
+            )));
+        }
+        if "<>:\"/\\|?*".contains(c) {
+            return Err(Error::Name(format!("{text:?}: {what} may not contain {c}")));
+        }
+    }
+    Ok(())
 }
 
 fn list(depths: &[u8]) -> String {
@@ -685,6 +889,136 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(e.contains("height"), "{e}");
+    }
+
+    fn name_error(name: &str) -> String {
+        match check_output_name(name) {
+            Err(Error::Name(m)) => m,
+            other => panic!("{name:?}: expected a name error, got {other:?}"),
+        }
+    }
+
+    fn pattern_error(pattern: &str) -> String {
+        match check_pattern(pattern) {
+            Err(Error::Name(m)) => m,
+            other => panic!("{pattern:?}: expected a name error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ac_prof_002_3_output_name_rules() {
+        assert!(name_error("a/b").contains("may not contain /"));
+        assert!(name_error("thumb.").contains("end with a dot"));
+        assert!(name_error("NUL").contains("Windows reserves"));
+        assert!(name_error("nul.txt").contains("Windows reserves"));
+        assert!(name_error("Com1.tar.gz").contains("Windows reserves"));
+        assert!(name_error("").contains("1–50 characters"));
+        assert!(name_error("   ").contains("1–50 characters"));
+        assert!(name_error(&"a".repeat(51)).contains("1–50 characters"));
+        assert!(name_error("a\u{7}b").contains("control character"));
+        for c in "<>:\"/\\|?*".chars() {
+            assert!(name_error(&format!("a{c}b")).contains("may not contain"));
+        }
+        for ok in ["thumb", "Thumb copy", "  thumb  ", "ééé", "console"] {
+            assert!(check_output_name(ok).is_ok(), "{ok:?}");
+        }
+        assert!(check_output_name(&"a".repeat(50)).is_ok());
+        assert!(check_output_name(&"é".repeat(50)).is_ok());
+
+        let e =
+            Output::from_pairs("out", &pairs(&[("format", "png"), ("name", "a/b")])).unwrap_err();
+        assert!(
+            matches!(&e, Error::Setting { output, key, .. } if output == "a/b" && key == "name"),
+            "{e}"
+        );
+        let o =
+            Output::from_pairs("out", &pairs(&[("format", "png"), ("name", "  thumb ")])).unwrap();
+        assert_eq!(o.name, "thumb");
+    }
+
+    #[test]
+    fn ac_batch_002_3_pattern_rules() {
+        assert!(pattern_error("{date}").contains("unknown token {date}"));
+        assert!(pattern_error("{name").contains('{'));
+        assert!(pattern_error("a}b").contains('}'));
+        assert!(pattern_error("a:b").contains("may not contain :"));
+        assert!(pattern_error("a/b").contains("may not contain /"));
+        assert!(pattern_error("").contains("1–100 characters"));
+        assert!(pattern_error(&"a".repeat(101)).contains("1–100 characters"));
+        for ok in ["{name}-{output}", "{name}_{width}x{height}", "a.b"] {
+            assert!(check_pattern(ok).is_ok(), "{ok:?}");
+        }
+        assert!(check_pattern(&"a".repeat(100)).is_ok());
+
+        for bad in ["{date}", "{name", "a}b", "a:b", ""] {
+            let e = Output::from_pairs("thumb", &pairs(&[("format", "png"), ("pattern", bad)]))
+                .unwrap_err();
+            assert!(
+                matches!(&e, Error::Setting { output, key, message }
+                    if output == "thumb" && key == "pattern" && message.contains(&format!("{bad:?}"))),
+                "{bad:?}: {e}"
+            );
+        }
+    }
+
+    #[test]
+    fn pattern_and_folder_are_kept() {
+        let o = Output::from_pairs("out", &pairs(&[("format", "png")])).unwrap();
+        assert_eq!(o.pattern, "{name}-{output}");
+        assert_eq!(o.folder, "");
+        let o = Output::from_pairs(
+            "out",
+            &pairs(&[
+                ("format", "png"),
+                ("pattern", "{name}_{width}"),
+                ("folder", "../small"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(o.pattern, "{name}_{width}");
+        assert_eq!(o.folder, "../small");
+    }
+
+    fn keys(errors: &[Error]) -> Vec<&str> {
+        errors
+            .iter()
+            .map(|e| match e {
+                Error::Setting { key, .. } => key.as_str(),
+                other => panic!("not a setting error: {other}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn problems_lists_every_key() {
+        let p = Output::problems(
+            "t",
+            &pairs(&[("format", "jpeg"), ("quality", "0"), ("dpi", "0")]),
+        );
+        let k = keys(&p);
+        assert!(k.contains(&"quality") && k.contains(&"dpi"), "{k:?}");
+        assert_eq!(k.len(), 2);
+
+        let p = Output::problems("t", &pairs(&[("format", "png"), ("qualty", "5")]));
+        assert_eq!(keys(&p), ["qualty"]);
+
+        let fill = pairs(&[("format", "png"), ("fit", "fill"), ("width", "5")]);
+        assert_eq!(keys(&Output::problems("t", &fill)), ["height"]);
+
+        let p = Output::problems("t", &pairs(&[("fit", "box"), ("name", "a/b")]));
+        assert_eq!(keys(&p), ["format", "name"]);
+
+        for good in [
+            pairs(&[("format", "avif")]),
+            pairs(&[("format", "png"), ("pattern", "{name}"), ("folder", "x")]),
+        ] {
+            assert!(Output::problems("t", &good).is_empty());
+            assert!(Output::from_pairs("t", &good).is_ok());
+        }
+        for bad in [fill, pairs(&[("format", "png"), ("qualty", "5")])] {
+            assert!(!Output::problems("t", &bad).is_empty());
+            assert!(Output::from_pairs("t", &bad).is_err());
+        }
     }
 
     #[test]

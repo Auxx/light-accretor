@@ -23,6 +23,16 @@ pub enum Error {
         message: String,
     },
 
+    /// A profile name, an output name or a file name pattern breaks a rule
+    /// of REQ-PROF-002 or REQ-BATCH-002. The text names the rule.
+    #[error("{0}")]
+    Name(String),
+
+    /// A change a profile's rules don't allow (REQ-PROF-002, 003); the text
+    /// says why.
+    #[error("{0}")]
+    Profile(String),
+
     /// The result would be larger than its format allows (REQ-FMT-005).
     #[error("the result is {width}×{height}, but {format} allows at most {limit} pixels on a side")]
     TooLarge {

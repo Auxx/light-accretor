@@ -26,6 +26,7 @@ pub mod hdr;
 pub mod jxl;
 pub mod metadata;
 pub mod process;
+pub mod profile;
 pub mod settings;
 pub mod sizing;
 pub mod source;

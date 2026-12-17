@@ -12,7 +12,9 @@ use clap::{Parser, Subcommand};
 
 use light_accretor::check;
 use light_accretor::encode::Target;
-use light_accretor::settings::Output;
+use light_accretor::profile::model::ProfileOutput;
+use light_accretor::profile::store::{Store, to_toml};
+use light_accretor::settings::{Output, parse_output_pairs};
 use light_accretor::source::Source;
 use light_accretor::{Error, process};
 
@@ -75,6 +77,37 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Manage the profiles (REQ-PROF) in the configuration folder
+    Profile {
+        /// The folder of the profiles, instead of the configuration folder
+        #[arg(long, global = true, value_name = "FOLDER")]
+        profiles: Option<PathBuf>,
+        #[command(subcommand)]
+        action: ProfileAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProfileAction {
+    /// List the profiles with their outputs, and the files that can't be read
+    List,
+    /// Print a profile as its TOML file holds it, and the problems of invalid
+    /// outputs
+    Show { name: String },
+    /// Create a profile, or replace all its outputs, with the outputs of a
+    /// settings file
+    Save {
+        name: String,
+        /// A TOML file with one [[output]] table per output
+        #[arg(long)]
+        settings: PathBuf,
+    },
+    /// Rename a profile
+    Rename { name: String, new_name: String },
+    /// Duplicate a profile
+    Duplicate { name: String },
+    /// Delete a profile, without asking
+    Delete { name: String },
 }
 
 fn main() -> ExitCode {
@@ -98,6 +131,10 @@ fn main() -> ExitCode {
             }
         },
         Command::Check { samples, out } => run_check(&samples, &out),
+        Command::Profile { profiles, action } => match run_profile(profiles, action) {
+            Ok(code) => return ExitCode::from(code),
+            Err(e) => Err(e),
+        },
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -264,4 +301,104 @@ fn run_check(samples: &Path, out: &Path) -> Result<bool> {
         out.join("index.html").display()
     );
     Ok(report.failed == 0)
+}
+
+// ---------------------------------------------------------------- profile
+
+/// Runs a `profile` action and returns the exit code (REQ-CLI-006).
+/// Errors are runtime failures (exit 1); a settings file that breaks a rule
+/// is a usage error (exit 2).
+fn run_profile(folder: Option<PathBuf>, action: ProfileAction) -> Result<u8> {
+    let folder = match folder {
+        Some(f) => f,
+        None => Store::default_folder()?,
+    };
+    let (mut store, unreadable) = Store::open(&folder);
+    match action {
+        ProfileAction::List => {
+            for profile in store.list() {
+                println!("{}", profile.name);
+                for output in &profile.outputs {
+                    println!("  {}", output.name);
+                }
+            }
+            for u in &unreadable {
+                eprintln!("unreadable: {}: {}", u.path.display(), u.reason);
+            }
+        }
+        ProfileAction::Show { name } => {
+            let profile = store
+                .get(&name)
+                .ok_or_else(|| anyhow::anyhow!("no profile named {name:?}"))?;
+            print!("{}", to_toml(profile));
+            for problem in profile.problems() {
+                eprintln!("problem: {problem}");
+            }
+        }
+        ProfileAction::Save { name, settings } => {
+            let text = std::fs::read_to_string(&settings)
+                .with_context(|| format!("reading {}", settings.display()))?;
+            let outputs = match save_outputs(&text) {
+                Ok(outputs) => outputs,
+                Err(problems) => {
+                    for p in problems {
+                        eprintln!("error: {}: {p}", settings.display());
+                    }
+                    return Ok(2);
+                }
+            };
+            // A new profile is saved with its outputs in one write, so
+            // that a failure leaves no profile behind.
+            if store.get(&name).is_some() {
+                store.update(&name, |p| {
+                    p.outputs = outputs;
+                    Ok(())
+                })?;
+            } else {
+                store.create_with(&name, outputs)?;
+            }
+        }
+        ProfileAction::Rename { name, new_name } => store.rename(&name, &new_name)?,
+        ProfileAction::Duplicate { name } => {
+            let copy = store.duplicate(&name)?;
+            println!("{}", copy.name);
+        }
+        ProfileAction::Delete { name } => store.delete(&name)?,
+    }
+    Ok(0)
+}
+
+/// The outputs of a settings file for `profile save`, held to `convert`'s
+/// rules (REQ-CLI-006); `Err` holds every problem.
+fn save_outputs(text: &str) -> Result<Vec<ProfileOutput>, Vec<String>> {
+    let tables = parse_output_pairs(text).map_err(|e| vec![e.to_string()])?;
+    let mut problems = Vec::new();
+    let mut outputs: Vec<ProfileOutput> = Vec::new();
+    for (name, pairs) in tables {
+        // `Output::problems` checks the name's rules (key `name`).
+        let name = name.trim().to_string();
+        if outputs
+            .iter()
+            .any(|o| o.name.to_lowercase() == name.to_lowercase())
+        {
+            problems.push(format!(
+                "{name:?}: two outputs have this name, ignoring letter case"
+            ));
+        }
+        let pairs: Vec<(String, String)> = pairs.into_iter().filter(|(k, _)| k != "name").collect();
+        problems.extend(
+            Output::problems(&name, &pairs)
+                .iter()
+                .map(|e| e.to_string()),
+        );
+        outputs.push(ProfileOutput { name, pairs });
+    }
+    if outputs.is_empty() {
+        problems.push("no [[output]] tables".to_string());
+    }
+    if problems.is_empty() {
+        Ok(outputs)
+    } else {
+        Err(problems)
+    }
 }
