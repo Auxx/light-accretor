@@ -514,13 +514,14 @@ mod tests {
             &root,
             Some(&root.join(".git")),
             true,
-            Some(OsStr::new("C:\\old")),
+            // No `C:\`: the test also runs on Linux, where `:` splits PATH.
+            Some(OsStr::new("old")),
         )
         .unwrap();
         let path = var(&env, "PATH").expect("PATH is set");
         let first = std::env::split_paths(path).next().unwrap();
         assert_eq!(first, root.join("third_party/libvips/windows-x86_64/bin"));
-        assert!(std::env::split_paths(path).any(|p| p == Path::new("C:\\old")));
+        assert!(std::env::split_paths(path).any(|p| p == Path::new("old")));
     }
 
     #[test]
