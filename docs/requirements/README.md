@@ -20,3 +20,4 @@ it too: they were not confirmed separately and can be revisited cheaply.
 | [metadata.md](metadata.md) | Metadata                            | `REQ-META` |
 | [cli.md](cli.md)           | The CLI (a test tool, not shipped)  | `REQ-CLI`  |
 | [releases.md](releases.md) | CI and releases                     | `REQ-REL`  |
+| [dev-tools.md](dev-tools.md) | Developer tools (not shipped)     | `REQ-DEV`  |
