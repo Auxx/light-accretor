@@ -21,8 +21,13 @@ The user adds **files** and **folders** to the batch, from a file dialog or
 by drag and drop (REQ-UI).
 
 - A **folder** adds the supported files directly inside it, not those in its
-  subfolders (MVP, out of scope), sorted by file name, ignoring letter
-  case. Files that aren't in a supported format are skipped without an
+  subfolders (MVP, out of scope), in **natural order** of their file
+  names, ignoring letter case: a run of digits is compared as a number, so
+  `image-9.jpg` comes before `image-10.jpg`, and `image-09.jpg` before
+  `image-10.jpg`. Names whose numbers are equal but written differently
+  (`image-9.jpg`, `image-09.jpg`) are ordered by the fewer leading zeros
+  first. (Owner decision for natural order, 2026-12-17; _my call_ for
+  leading zeros.) Files that aren't in a supported format are skipped without an
   error; the core tells how many were skipped. _(My call.)_
 - A **file** that isn't in a supported format is not added, and the user is
   told its name and the reason (REQ-FMT-001). _(My call.)_
@@ -47,6 +52,10 @@ by drag and drop (REQ-UI).
   on Windows, `samples/FH.PNG` is also ignored.
 - **AC-BATCH-001.4** Removing `fh.png` from that batch leaves the other three
   in their order.
+- **AC-BATCH-001.5** Adding a folder holding copies of S14 named
+  `image-10.png`, `Image-9.png`, `image-09.png`, `image-1.png` and
+  `image-100.png` adds them in the order `image-1.png`, `Image-9.png`,
+  `image-09.png`, `image-10.png`, `image-100.png`.
 
 ## REQ-BATCH-002: File name pattern
 
