@@ -19,11 +19,14 @@ Tests come first, in two phases:
    brief names. Add only the code needed for them to compile: new functions
    and types as stubs whose bodies are `todo!()`. Run the new tests and make
    sure each one fails on an assertion or on a `todo!()`, not on a compile
-   error, a missing file or something unrelated. Then **stop and report**
-   (see below), unless the brief says the tests already exist.
-2. **Green.** When the orchestrator tells you to go on, write the code until
-   the new tests pass, then run the focused tests the brief names and the
-   task's whole test file. Tidy the code while everything stays green.
+   error, a missing file or something unrelated. Keep each test's failure
+   line (the `panicked at` line and its message) for your report. If the
+   brief asks for a **checkpoint**, stop now and report (see below);
+   otherwise go straight on to green.
+2. **Green.** Write the code until the new tests pass, then run the
+   focused tests the brief names and the task's whole test file. Tidy the
+   code while everything stays green. Don't run the full suite
+   (`cargo test --workspace`): the orchestrator runs it once per wave.
 
 ## Rules
 
@@ -45,12 +48,21 @@ Tests come first, in two phases:
   (REQ-…, D-…) where code implements one.
 - Run `cargo fmt` on what you changed and keep `cargo clippy --all-targets
   -- -D warnings` clean for it.
-- Run the focused tests while you work. The full test suite takes minutes
-  and runs once, at the end of green, only if the brief asks for it.
-- Leave nothing running when you report. Run commands in the foreground and
-  read their output; when one must run in the background (the full suite,
-  a release `check`), wait for its own completion notice rather than
-  polling. Never write a wait loop (`until …; do sleep …; done`, `while`
+- Change files only with the Edit and Write tools. Never write or change a
+  file from the shell: no `python -` or `python -c`, no heredocs
+  (`cat > file <<'EOF'`), no `sed -i`, no `Set-Content` with a here-string.
+  On Windows these hang or start processes that never exit, and a stuck
+  command holds back your report. A scratch test you need for a moment
+  goes in with Write and comes out with a shell `rm`.
+- Run the focused tests while you work. Show only what you act on: pipe
+  `cargo` output through `grep` (or `Select-String`) for the `test result`
+  lines, `panicked at` and `error`.
+- Run every command in the foreground. Give one that can take more than
+  two minutes (a whole test file, Clippy for the workspace, a release
+  `check`) the shell tool's longest timeout, 600000 ms, so that it isn't
+  moved to the background. If a command still ends up in the background,
+  wait for its own completion notice rather than polling.
+- Leave nothing running when you report. Never write a wait loop (`until …; do sleep …; done`, `while`
   with `sleep`, `pgrep` polling): a loop whose condition is never met runs
   for ever and holds back your report. If you must wait for a file or a
   condition, give it a timeout (`timeout 600 …`) and say in your report
@@ -59,7 +71,9 @@ Tests come first, in two phases:
 
 ## Report
 
-End both phases with this report, and nothing after it:
+End with this report, and nothing after it: once at green, or at red too
+when the brief asks for a checkpoint. Keep it short; the orchestrator reads
+your diff, so don't describe the code line by line.
 
 ```
 ## Report: Task <n>, <red | green>
@@ -68,8 +82,11 @@ End both phases with this report, and nothing after it:
 
 **Changed:** each file, with one line on what changed.
 
-**Tests:** each new test with its criterion and result (fails: how |
-passes | already green). The commands you ran.
+**Red:** each new test with its criterion and its failure line from the
+red run (or "already green"). The command you ran.
+
+**Green:** the test result lines of the focused tests and the task's test
+file. The commands you ran.
 
 **Deviations:** tests changed after red, anything done differently from the
 brief, and why. "None" if none.

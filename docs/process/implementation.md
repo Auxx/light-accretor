@@ -1,6 +1,6 @@
 # Implementation
 
-> Status: **Approved** (owner, 2026-12-16)
+> Status: **Approved** (owner, 2026-12-16; changed 2026-12-17)
 
 How an approved [plan](plans.md) becomes a pull request. The main session
 (the **orchestrator**, the most capable model) hands the plan's tasks to
@@ -31,10 +31,21 @@ Every task goes **red, then green**:
    the test file the plan names.
 2. **Check red.** The new tests fail **for the right reason**: on an
    assertion or on a stub's `todo!()`, not on a compile error, a missing
-   sample or a panic somewhere unrelated. The orchestrator runs them itself
-   and reads the failures; it doesn't rely on the implementer's report. It
-   also reads the tests against the criteria: is every criterion proved,
-   and would the test fail if the behaviour were wrong?
+   sample or a panic somewhere unrelated. The implementer runs them and
+   keeps the failure line of each test (the `panicked at` line and its
+   message) for its report. The orchestrator reads the tests against the
+   criteria (is every criterion proved, and would the test fail if the
+   behaviour were wrong?) and the failure lines against the tests.
+   - **With a checkpoint**, the implementer stops here and reports, and
+     the orchestrator answers before green. A task gets a checkpoint when
+     it is a separate test task, or when the brief asks for one because
+     its tests are the hard part (subtle maths, a limit that is easy to get
+     wrong). The orchestrator runs the red tests itself only when the
+     failure lines look wrong.
+   - **Without a checkpoint** (the default), the implementer goes straight
+     on to green, and the green report carries the red failure lines. The
+     orchestrator checks them at review. A test that failed for the wrong
+     reason, or would not have failed at all, sends the task back.
 3. **Green.** The implementer writes the code until the new tests pass and
    the old ones still do.
 4. **Refactor**, keeping everything green.
@@ -60,9 +71,39 @@ Further rules:
 
 ## The loop
 
+### Sessions
+
+The orchestrator's context only grows, and every turn reads all of it
+again, so a long session costs far more per step than a short one. A
+session therefore carries out **one wave** (several short waves when they
+fit), and the next wave starts in a fresh session. The state between
+sessions lives in the repository, not in the conversation:
+
+- the branch, with one commit per accepted task;
+- the plan: its **In progress** (tasks _n_ of _m_) and its notes, where
+  each session records the waves it finished and what the next one needs
+  (decisions made, a changed interface, a test changed after red, a
+  measurement).
+
+A session starts by reading only what its wave needs: the plan, the
+criteria and requirement paragraphs of the wave's tasks, and the code
+those tasks touch. It doesn't reread this guideline's neighbours
+([plans.md](plans.md), [specs.md](specs.md)), earlier plans or the whole
+requirements file.
+
+Commands print only what the orchestrator acts on: the `test result`
+lines and the failures, the last line of Clippy, `git diff --stat`. A
+long output goes to a file in the scratchpad, and the orchestrator reads
+the part it needs. A command that can take more than two minutes (the full
+suite, Clippy for the workspace, a release `check`) runs in the foreground
+with the shell tool's longest timeout (600000 ms). Otherwise the tool
+moves it to the background after two minutes, and the wait for it costs
+turns.
+
 ### 1. Start
 
-- Read the plan, the requirements it covers and the code it touches.
+The first session of a plan:
+
 - Make the branch from `master`, named after the plan's slug. Its first
   commit sets the plan's status, and its roadmap row, to **In progress**
   (tasks 0 of _m_) ([plans.md](plans.md#status)).
@@ -71,35 +112,51 @@ Further rules:
 - Make the shared changes the plan gives to no task (module lists,
   `Cargo.toml`), and commit them.
 
+A later session checks out the branch, reads the plan's notes, and starts
+the first wave they don't record as finished.
+
 ### 2. For each wave
 
 1. **Brief** each task ([The brief](#the-brief)) and hand it to an
    `implementer` subagent with the plan's model. Tasks in a wave run at the
    same time, each in its own worktree ([Parallel tasks](#parallel-tasks));
    a wave of one task runs on the branch itself.
-2. **Red checkpoint.** Each implementer stops after step 1 of [TDD](#tdd)
-   and reports. The orchestrator checks red and reads the tests. Then it
-   tells the same implementer (with `SendMessage`, which keeps its context)
-   to go on, or what to fix in the tests first.
+2. **Red checkpoint**, only for the tasks that have one ([TDD](#tdd)): the
+   implementer stops after red and reports, and the orchestrator reads the
+   tests and the failure lines. Then it tells the same implementer (with
+   `SendMessage`, which keeps its context) to go on, or what to fix in the
+   tests first.
 3. **Review** the finished task ([Review](#review)).
 4. **Accept, return or take over:**
     - **Accept:** commit the task on the branch, with a message by the
-      rules in `CLAUDE.md`, tick its boxes in the plan, and count it in
-      the plan's and the roadmap's **In progress** (tasks _n_ of _m_).
+      rules in `CLAUDE.md`.
     - **Return** it to the same implementer with specific findings (file,
       line, what is wrong, which criterion). At most two rounds.
     - **Take over:** after two rounds, or when the fix is quicker to make
       than to explain, the orchestrator finishes the task itself, or hands
       it again to a stronger model. The report says so.
+5. **Close the wave**, once all its tasks are accepted:
+    - Run the full checks once (`cargo fmt --check`, Clippy for the
+      workspace, `cargo test --workspace`). Implementers don't run them;
+      a failure here goes back to the task that caused it.
+    - In one commit: count the wave's tasks in the plan's and the
+      roadmap's **In progress** (tasks _n_ of _m_), and write the plan's
+      notes for the next session, the wave's end included.
+    - Tell the owner the wave is done, and that the next one starts in a
+      fresh session.
 
 ### 3. Wrap-up
+
+The wrap-up is a session of its own when the last wave's session is
+already long.
+
 
 - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
   and `cargo test --workspace` on Windows; on Fedora (WSL) too when the
   plan says so.
 - The plan's **Checked another way**: measurements recorded in its notes;
   the owner's checks listed in the report.
-- The MVP's implementation status, the plan's checkboxes, its notes, and
+- The MVP's implementation status, the plan's notes, and
   its status and roadmap row set to **Done** with the pull request's number,
   in the same pull request. If the work changed what later plans need
   (a criterion moved, a new dependency between plans), the roadmap says so
@@ -122,24 +179,31 @@ orchestrator knows:
   use.
 - **Boundaries:** the files it may change; what it must not do (change the
   spec, the plan or other files, add a dependency).
-- **Commands:** how to run its focused tests (`cargo test --test hdr ac_hdr_003`),
-  and the environment it needs ([Parallel tasks](#parallel-tasks)).
-- **Checkpoint:** stop after red and report, unless the brief says the
-  tests already exist.
+- **Commands:** how to run its focused tests (`cargo test --test hdr ac_hdr_003`)
+  and its test file, and the environment it needs
+  ([Parallel tasks](#parallel-tasks)). Not the full suite: that runs once
+  per wave ([The loop](#2-for-each-wave)).
+- **Checkpoint:** whether to stop after red and report ([TDD](#tdd)).
+  Without one, the implementer goes on to green and reports once.
 
 ## Review
 
 The orchestrator reviews each task's diff, not the implementer's
-transcript:
+transcript. It reads the diff in parts rather than all at once:
+`git diff --stat` first, then the task's tests in full, then the code the
+criteria point at. A part it has no question about stays unread. It
+checks:
 
 - Every criterion of the task has a test, and the test proves it (it checks
   the result the criterion names, with its limit).
 - The code does what the requirement says, in its terms, not only what the
   tests check.
 - The task stayed in its files and its scope; nothing was added "for later".
+- The red failure lines show that each new test failed for the right
+  reason ([TDD](#tdd)).
 - Tests changed after red are explained.
-- The focused tests and then the full suite pass when the orchestrator runs
-  them.
+- The task's test file passes when the orchestrator runs it. The full
+  suite runs when the wave closes.
 - The code matches the core's style: errors through `Error`, the glossary's
   words in names and messages, no `unwrap` outside tests, comments that cite
   the requirement or decision they implement.

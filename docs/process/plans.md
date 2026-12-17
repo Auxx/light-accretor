@@ -1,6 +1,6 @@
 # Plans
 
-> Status: **Approved** (owner, 2026-12-16)
+> Status: **Approved** (owner, 2026-12-16; changed 2026-12-17)
 
 A plan turns part of an approved [spec](specs.md) into a set of tasks that
 smaller models can carry out, in parallel where they don't touch the same
@@ -31,7 +31,7 @@ A plan's status is one of:
 | **Not planned** | Known work without a plan file yet (only in a roadmap) | the roadmap |
 | **Draft** | Written, waiting for the owner | the plan's author |
 | **Approved** | The owner approved it; not started | the owner's review |
-| **In progress** (tasks _n_ of _m_) | Its branch exists; _n_ tasks committed | the orchestrator, at the start and after each task |
+| **In progress** (tasks _n_ of _m_) | Its branch exists; _n_ tasks committed | the orchestrator, at the start and after each wave |
 | **Done** (#_n_) | Its pull request is merged | the plan's own pull request |
 
 The plan's status line and its row in the roadmap always change together, in
@@ -95,6 +95,7 @@ work against, so that they can be written separately.
 - **Files:** owns `…`; reads `…`
 - **Depends on:** none | Task n
 - **Tests:** written first by this task | by Task n
+- **Checkpoint:** none | red
 - **Model:** sonnet | haiku | opus
 - **Done when:** the criteria's tests pass, plus anything else (a
   measurement recorded in the notes, a limit confirmed)
@@ -141,9 +142,11 @@ orchestrator can review as one diff.
   across the codebase isn't a task yet: the plan makes the choice (in
   **Approach** or **Interfaces**) or the task goes to Opus.
 - **It says who writes its tests** ([implementation.md](implementation.md#tdd)):
-    - **The same task** (the default): the subagent writes the tests, the
-      orchestrator checks that they fail, then the same subagent makes them
-      pass.
+    - **The same task** (the default): the subagent writes the tests,
+      checks that they fail, then makes them pass, and the orchestrator
+      checks the red failures at review. A task whose tests are the hard
+      part says **Checkpoint: red**, and the subagent stops after red for
+      the orchestrator to check the tests first.
     - **A separate test task** for subtle maths (tone mapping, gain maps,
       colour conversions): one task writes the tests, and the reference
       implementation they compare against, from the requirement's text; a
@@ -169,6 +172,11 @@ same time. Parallel tasks each build in their own worktree, which costs a
 full build of the crate ([implementation.md](implementation.md#parallel-tasks)),
 so two or three tasks per wave is the practical limit, and a short task is
 better run after another than beside it.
+
+A wave is also the unit of a session: the orchestrator carries out one
+wave per session and closes it with the full checks
+([implementation.md](implementation.md#sessions)). A wave of one short
+task can go with the next wave in the same session.
 
 ## What a plan leaves out
 
