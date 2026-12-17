@@ -1,6 +1,6 @@
 # Profiles
 
-> Status: **Draft**
+> Status: **Approved** (owner, 2026-12-17)
 
 This file covers **profiles**: named, saved sets of **outputs** (vision goal
 3), what an output holds, how profiles and outputs are created and changed,
