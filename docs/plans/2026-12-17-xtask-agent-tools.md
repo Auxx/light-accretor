@@ -1,6 +1,6 @@
 # Developer tools in xtask
 
-> Status: **In progress** (tasks 0 of 6)
+> Status: **In progress** (tasks 3 of 6)
 > Roadmap: none; tooling outside the [MVP](2026-12-16-mvp-roadmap.md),
 > which can run beside its next steps. Starts when the pull request with
 > this plan is merged.
@@ -190,3 +190,55 @@ that `--kill` stops only the first, then stop the others themselves.
 - Full checks on Windows and Fedora, both through the new commands.
 
 ## Notes
+
+### Wave 1 (2026-12-17): Tasks 1, 4 and 6 done
+
+- **Start.** The alias builds in `target/xtask`. `cli.rs` has the types of
+  **Interfaces** and `dispatch` (no command or an unknown one: exit 2 with
+  the list of names). `main.rs` dispatches through `commands()`, with
+  `check-version` and `check-pins` in it. _(My call.)_ Each module's
+  `command()` returns a real `Command` with a stub `run`, not `todo!()`, so
+  that `check-version` (CI) keeps working. `summary` has no `command()`.
+  `#![allow(dead_code)]` is set crate-wide in `main.rs` until the wrap-up.
+- **Baseline.** Before the plan, `ac_fmt_008_6_lower_effort_is_larger_and_faster`
+  failed once on a timing assertion under a parallel load; it passed when
+  wave 1 closed. It is flaky, and not this plan's.
+- **Worktrees.** The Agent tool's `isolation: "worktree"` made its worktrees
+  from `master`, not from this branch. The orchestrator made them instead
+  (`git worktree add .claude/worktrees/task-<n> -b xtask-task-<n> xtask-agent-tools`)
+  and told each implementer its folder.
+- **Task 1** (`summary.rs`). `parse` → `Summary` with `binaries`,
+  `failures` (`Failure { binary, test, location, message, … }` and
+  `kind()`), `compile_error` and the totals. `render`/`render_red` return
+  `(String, Outcome)`; `print`/`print_red` write them to stdout. A binary's
+  name is the test target's (`sizing`, `hdr`) or `unittests src/lib.rs`.
+  Binaries with no test that ran are left out. A compile error is
+  recognised by `error: could not compile`. A failure without a panic
+  counts as `other`. Ten fixtures from Windows in
+  `xtask/tests/fixtures/cargo/`; the 300-test one has 292 tests. One test
+  changed after red: it asserted that the summary doesn't contain "sizing",
+  which the failing panic's location `src\sizing.rs` contains; it now
+  asserts that no `sizing:` line appears (accepted).
+- **Task 4** (`ids.rs`). `check(root) -> Vec<String>`, as well as `defined` and
+  `tests`. Fixture texts write `~` for `-` and `^` for a space (`fx()`), so
+  that made-up IDs aren't citations when the real repository is checked;
+  Task 5's fixtures can do the same. _(My call.)_ `.claude/worktrees/` is
+  not read. `A-x.y` is defined in any `docs/architecture/*.md` except
+  `decisions.md` and `non-functional.md`. 005.6: no finding on the
+  repository.
+- **Task 6** (`procs.rs`). `sysinfo = "=0.40.5"` (2026-11-30; default
+  features off, `system`); it reads another process's environment and
+  working folder on Windows, for children of Git Bash and of PowerShell.
+  An empty environment counts as unreadable; zombies count as exited. The
+  live tests start the test binary again as a sleeper
+  (`XTASK_PROCS_TEST_SLEEPER=1`, `procs::tests::sleeper_entry`). Checked by
+  hand on Windows, with a real `python` sleeper started from an agent's shell
+  and another without `CLAUDE_PID`: listed, and `--kill` stopped only the
+  first; `--kill` without `CLAUDE_PID` is refused with exit 1.
+- **Checks.** `cargo fmt --check`, Clippy for the workspace and `cargo test
+  --workspace` pass on Windows; `cargo test -p xtask` (57 tests) and its
+  Clippy pass on Fedora.
+- **Next: wave 2** (Tasks 2 and 5), in a fresh session. Task 2 uses
+  `summary::render`/`render_red` and fills the help of `cli.rs`
+  (`print_change` is still `todo!()`); Task 5 uses `ids::defined` and
+  `ids::tests`.
