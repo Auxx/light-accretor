@@ -68,7 +68,7 @@ fn run(ctx: &Ctx, args: &[String]) -> Result<Outcome, Usage> {
 }
 
 /// Reads the command line of `test`.
-fn parse_args(args: &[String]) -> Result<Args, Usage> {
+pub(crate) fn parse_args(args: &[String]) -> Result<Args, Usage> {
     let mut parsed = Args::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
