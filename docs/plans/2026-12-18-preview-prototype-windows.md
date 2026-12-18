@@ -1,6 +1,6 @@
 # Preview prototype, Windows
 
-> Status: **In progress** (tasks 0 of 4)
+> Status: **In progress** (tasks 1 of 4)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Can start at once: it
 > needs only the core, which is merged.
 
@@ -148,3 +148,36 @@ the questions below for [MVP area 7](../product/mvp.md#7-preview-req-prev).
 ## Notes
 
 Filled in during the prototype.
+
+### Wave 1 (Task 1), 2026-12-18: done
+
+- **Qt 6.12.1**, not 6.11: the only Qt installed (`C:\Qt\6.12.1\msvc2022_64`).
+  _(My call.)_ cxx-qt 0.10 built with it unchanged.
+- **Running:** `spikes/preview/scripts/run.ps1 [-Release] <file> [--profile
+  <name>] [--output <name>] [--store <folder>] [--quit-after <secs>]`. It
+  builds, runs `windeployqt`, puts libvips' `bin` on `PATH` and sets
+  `RUST_LOG=info`. Without `--profile` it takes the first profile and its
+  first output. `--store` and `--quit-after` are for checks without a
+  person at the machine. The first build takes about 3 minutes.
+- **For Task 2:** `images::fit` returns a `PreviewImage { width, height,
+  pixels }`, RGBA `f32`, linear scRGB with 1.0 = SDR white (not yet scaled
+  to nits). The latest image of each area is at
+  `images::latest(SOURCE_AREA | RESULT_AREA) -> Option<Arc<PreviewImage>>`
+  (a global, so that the surface code outside the QObject can read it). The
+  bridge's `imagesChanged` counter rises when one changes. QML reports each
+  area's size in device pixels (`size × Screen.devicePixelRatio`); the
+  worker fits again 150 ms after the last change.
+- **`fit` never enlarges:** a smaller image stays 1:1 in its area.
+  _(My call.)_ It uses the core's `sizing::resize` (mitchell, linear light).
+- **Threading:** one worker thread owns every libvips object; it posts to
+  the GUI with cxx-qt's `qt_thread().queue`.
+- **Gain map JPEG sources** are read as their base image for now; Task 3
+  shows them at the display's headroom.
+- **First timings** (Release build not yet tried; debug at opt-level 2,
+  window 1400×800, areas 1032×1010 device px): a 12 MP SDR JPEG to a
+  1600 px JPEG result in 179 ms, each fit 70 ms; an 8 MP PQ PNG to a 2000 px
+  HLG AVIF in 849 ms, fits 66 and 115 ms. S13 (36 MP) isn't in the
+  repository; W8 is measured in Task 4.
+- Not yet tried by a person: the Open… dialog and the profile and output
+  lists.
+- **Next:** wave 2, Task 2 (the native surface), in a fresh session.
