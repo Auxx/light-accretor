@@ -50,7 +50,7 @@ owner's approval of each plan starts it.
 
 | Plan | Builds | Needs | Status |
 | --- | --- | --- | --- |
-| [Preview prototype, Windows](2026-12-18-preview-prototype-windows.md) | `spikes/preview` with the Windows surface; its report and D-4 | Core, part 3 | In progress (tasks 2 of 4) |
+| [Preview prototype, Windows](2026-12-18-preview-prototype-windows.md) | `spikes/preview` with the Windows surface; its report and D-4 | Core, part 3 | In progress (tasks 3 of 4) |
 | [Preview prototype, Linux](2026-12-18-preview-prototype-linux.md) | The Linux surface in `spikes/preview`; its report, D-4 | Preview prototype, Windows | Approved |
 | [HDR PNG prototype](2026-12-18-hdr-png-prototype.md) | New HDR PNG samples, `spikes/png-chunks`, its report | Core, part 3 | Approved |
 

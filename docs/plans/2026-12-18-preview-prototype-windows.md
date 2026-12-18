@@ -1,6 +1,6 @@
 # Preview prototype, Windows
 
-> Status: **In progress** (tasks 2 of 4)
+> Status: **In progress** (tasks 3 of 4)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Can start at once: it
 > needs only the core, which is merged.
 
@@ -229,3 +229,61 @@ Filled in during the prototype.
   made.
 - **Next:** wave 3, Task 3 (brightness and gain maps), then Task 4 with the
   owner, in a fresh session.
+
+### Wave 3 (Task 3), 2026-12-18: done
+
+- **W3, where the values come from** (all agree on this machine; the log
+  line `display: …` names the API of each value): the SDR white level from
+  `DisplayConfigGetDeviceInfo(GET_SDR_WHITE_LEVEL)` (1000 = 80 nits; 204
+  nits here), on the path whose source GDI name is the monitor's
+  `szDevice`; the peak and HDR on or off from `IDXGIOutput6::GetDesc1` of
+  the output with the window's `HMONITOR` (`MaxLuminance` 1400, `ColorSpace`
+  G2084 = HDR on; with HDR off sRGB, 160 nits, SDR white level 80 nits).
+  `GET_ADVANCED_COLOR_INFO` and WinRT `AdvancedColorInfo` are logged only
+  for comparison. Code: `src/windows/display.rs`.
+- **WinRT:** `IDisplayInformationStaticsInterop` isn't in the `windows`
+  crate, so it is called through its vtable. `GetForWindow` answers
+  `E_NOTIMPL` for Qt's window; `GetForMonitor` works. Subscribing to
+  `AdvancedColorInfoChanged` needs a `DispatcherQueue` on the GUI thread
+  (`CreateDispatcherQueueController`; 0x8000000E without), which Qt's loop
+  runs. The subscription stays with the monitor the window started on.
+- **Events** (a `Watcher` subclasses Qt's top-level window; the surfaces'
+  child windows get none):
+  - HDR on or off (Win+Alt+B, scripted): 2–3 WinRT
+    `AdvancedColorInfoChanged` and 1–2 `WM_DISPLAYCHANGE`, no
+    `WM_SETTINGCHANGE` or `WM_DPICHANGED`. The first WinRT event carries the
+    old peak, so the values are read 200 ms after the last event, and a
+    second read converges. The redraw came about 1 s after the toggle.
+  - A move to another display (scripted `MoveWindow`): only
+    `WM_WINDOWPOSCHANGED` with another `MonitorFromWindow`. Both displays
+    here have the same values.
+  - The SDR brightness slider: not tried (Task 4, by hand).
+  - A poll once a second stays in as a fallback; it never found a change
+    that no event announced.
+- **W4:** scRGB = working × SDR white / 80 (2.55 at 204 nits), in
+  `src/brightness.rs` (shared with Linux: `DisplayValues`, `headroom()`,
+  `scrgb_scale()`, `to_display()`). A change re-presents the kept f32
+  image with the new scale, no refit. With HDR off the scale is 1.0 and
+  the headroom 1.0 (the look is judged in Task 4, W5). Above the peak is
+  not clipped. The display values are those of the top-level window's
+  monitor, shared by both areas. _(My call, by the implementer.)_
+- **W6:** gain map JPEGs (a source and a result alike) are rendered at the
+  display's headroom (peak / SDR white = 6.86× here) by
+  `images::rendition_at`, a copy of the core's `gainmap::rendition` with
+  `gainmap::weight(&meta, headroom)` (the core's `convert_pixels` is
+  private, so the spike has its own). A headroom change renders both again
+  and refits. The result is still made from the base image's `Working`,
+  as the core does. The description line says "shown at headroom 6.86×,
+  weight 1.00".
+  - Weights: S8 at 6.86× 1.000, at 3.50× 0.746, at 2.33× 0.505, with HDR
+    off 0.000; S5 1.000 down to 3.5×.
+  - Rendition times (debug, opt-level 2, at the full source size): S8
+    (2272×2274) 142–181 ms, its 1599×1600 result 73–99 ms, S5 (800×450)
+    25–31 ms. Fits 40–50 ms.
+- **Testing aid:** `PREVIEW_SDR_WHITE_NITS=<n>` overrides the SDR white
+  level read from the system.
+- **For Task 4, by hand:** the SDR brightness slider (which events arrive;
+  whether dragging floods the worker with renditions, which aren't
+  coalesced); a move to a display with other values; the look with HDR off
+  (is scale 1.0 right?); the Chrome comparison.
+- **Next:** Task 4 with the owner.
