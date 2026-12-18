@@ -122,17 +122,24 @@ problems in [libvips-issues.md](prototype/libvips-issues.md).
 
 ### Windows 11
 
-- The image preview is a **child HWND, or a DirectComposition visual, with a
-  DXGI swapchain** in **`R16G16B16A16_FLOAT` scRGB** (the alternative is
-  10-bit with the HDR10 colour space).
-- scRGB is scene-referred: 1.0 = 80 nits. SDR content is scaled by
-  `sdrWhiteLevel / 80`.
+Settled by the [Windows preview prototype](prototype/preview-windows-report.md)
+(D-4):
+
+- The preview is a **child HWND per area with a flip-model DXGI swapchain**
+  in **`R16G16B16A16_FLOAT` scRGB**. HDR10 and DirectComposition weren't
+  needed. It works with Windows HDR on and off.
+- scRGB is scene-referred: 1.0 = 80 nits. Working values are scaled by
+  `sdrWhiteLevel / 80`; with HDR off Windows reports 80 nits, so the scale
+  is 1.0.
 - scRGB uses BT.709 primaries with values below 0 and above 1, so an image
   with any primaries (wider ones included) is converted into it for display
   without clipping its gamut.
-- **Read the SDR white level from the system** (`DisplayConfigGetDeviceInfo`
-  with `DISPLAYCONFIG_SDR_WHITE_LEVEL`), and don't hard-code it. Read the
-  display's peak luminance from `IDXGIOutput6::GetDesc1`.
+- **The SDR white level** comes from `DisplayConfigGetDeviceInfo`
+  (`DISPLAYCONFIG_SDR_WHITE_LEVEL`), **the peak and HDR on or off** from
+  `IDXGIOutput6::GetDesc1`. Changes arrive as WinRT
+  `AdvancedColorInfoChanged` (HDR on or off, and the only signal of the
+  SDR brightness slider), `WM_DISPLAYCHANGE` (HDR on or off) and
+  `WM_WINDOWPOSCHANGED` (another display).
 - The "airspace" problem from Kinoteka applies: Qt content can't be drawn
   over a native child surface, so popups that overlap the preview must be
   their own windows (`Popup.Window`).

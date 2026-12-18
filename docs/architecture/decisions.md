@@ -14,7 +14,8 @@ explicitly confirmed; they can be revisited cheaply.
 The evidence for D-1 to D-3 is in the
 [libvips feasibility report](../prototype/libvips-feasibility-report.md);
 LV-n and RV-n are the problems in
-[libvips-issues.md](../prototype/libvips-issues.md).
+[libvips-issues.md](../prototype/libvips-issues.md). The evidence for D-4
+is in the preview prototype reports.
 
 ## D-1: Image library
 
@@ -212,6 +213,47 @@ LV-n and RV-n are the problems in
   onto black (LV-15). An SDR JPEG output is always encoded to 8-bit sRGB (or
   its ICC target) first, so that `jpegsave` doesn't turn it into a gain map
   JPEG (LV-20). (Owner decision, 2026-12-15.)
+
+## D-4: Preview
+
+The evidence is in the
+[Windows preview prototype report](../prototype/preview-windows-report.md);
+the Linux prototype adds its own decisions here.
+
+- **D-4.1** **On Windows, each preview area is a child HWND with its own
+  flip-model DXGI swapchain**, `R16G16B16A16_FLOAT` in scRGB
+  (`DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709`), with one Direct3D 11 device
+  for both areas. No DirectComposition visual and no HDR10 format. The
+  child window passes the mouse to Qt (`HTTRANSPARENT`) and never erases
+  its background. (Windows prototype, owner's check, 2026-12-18.)
+- **D-4.2** **The core resizes, the GPU copies:** each area gets its image
+  fitted by the core to the area's size in device pixels (mitchell, in
+  linear light, D-2.4), never enlarged, and drawn 1:1. During a live
+  resize the compositor stretches the old image; the core fits again once
+  the layout has been still for 150 ms. _(My call.)_
+- **D-4.3** **Display values on Windows:** the SDR white level from
+  `DisplayConfigGetDeviceInfo` (`GET_SDR_WHITE_LEVEL`), the peak and
+  whether HDR is on from `IDXGIOutput6::GetDesc1`, for the monitor of the
+  window. The scRGB value is the working value × SDR white level / 80;
+  with HDR off Windows reports 80 nits, so the scale is 1.0 and the
+  headroom 1.0. Values above the peak are left to the display (MVP area 7).
+  (Windows prototype, 2026-12-18.)
+- **D-4.4** **Changes on Windows** are noticed through WinRT
+  `AdvancedColorInfoChanged` (from `GetForMonitor`, with a
+  `DispatcherQueue` on the GUI thread), `WM_DISPLAYCHANGE` and a change of
+  monitor on `WM_WINDOWPOSCHANGED`, received by subclassing the top-level
+  window; the values are read again 200 ms after the last event. _(My
+  call.)_ The SDR brightness slider sends only the WinRT event, so it is
+  required, not optional. (Windows prototype, owner's log, 2026-12-18.)
+- **D-4.5** **Gain map JPEGs are shown at the display's headroom** (peak /
+  SDR white level), source images and results alike, with the core's
+  `gainmap::weight` and `gainmap::apply` (D-2.7), rendered again when the
+  headroom changes. The core gets a public rendition at a given headroom
+  for this (REQ-PREV). (Windows prototype, owner's check, 2026-12-18.)
+- **D-4.6** **Around the surface:** popups and menus that may overlap the
+  preview are `Popup.Window` (combo box popups included); the native
+  surfaces are released in `onClosing`, before Qt destroys their parent
+  window (Kinoteka, problem 5). (Windows prototype, 2026-12-18.)
 
 ## Consequences for the architecture
 

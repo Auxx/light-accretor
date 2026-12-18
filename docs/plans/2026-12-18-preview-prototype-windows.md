@@ -1,6 +1,6 @@
 # Preview prototype, Windows
 
-> Status: **Approved** (owner, 2026-12-18)
+> Status: **Done** (#19)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Can start at once: it
 > needs only the core, which is merged.
 
@@ -148,3 +148,172 @@ the questions below for [MVP area 7](../product/mvp.md#7-preview-req-prev).
 ## Notes
 
 Filled in during the prototype.
+
+### Wave 1 (Task 1), 2026-12-18: done
+
+- **Qt 6.12.1**, not 6.11: the only Qt installed (`C:\Qt\6.12.1\msvc2022_64`).
+  _(My call.)_ cxx-qt 0.10 built with it unchanged.
+- **Running:** `spikes/preview/scripts/run.ps1 [-Release] <file> [--profile
+  <name>] [--output <name>] [--store <folder>] [--quit-after <secs>]`. It
+  builds, runs `windeployqt`, puts libvips' `bin` on `PATH` and sets
+  `RUST_LOG=info`. Without `--profile` it takes the first profile and its
+  first output. `--store` and `--quit-after` are for checks without a
+  person at the machine. The first build takes about 3 minutes.
+- **For Task 2:** `images::fit` returns a `PreviewImage { width, height,
+  pixels }`, RGBA `f32`, linear scRGB with 1.0 = SDR white (not yet scaled
+  to nits). The latest image of each area is at
+  `images::latest(SOURCE_AREA | RESULT_AREA) -> Option<Arc<PreviewImage>>`
+  (a global, so that the surface code outside the QObject can read it). The
+  bridge's `imagesChanged` counter rises when one changes. QML reports each
+  area's size in device pixels (`size × Screen.devicePixelRatio`); the
+  worker fits again 150 ms after the last change.
+- **`fit` never enlarges:** a smaller image stays 1:1 in its area.
+  _(My call.)_ It uses the core's `sizing::resize` (mitchell, linear light).
+- **Threading:** one worker thread owns every libvips object; it posts to
+  the GUI with cxx-qt's `qt_thread().queue`.
+- **Gain map JPEG sources** are read as their base image for now; Task 3
+  shows them at the display's headroom.
+- **First timings** (Release build not yet tried; debug at opt-level 2,
+  window 1400×800, areas 1032×1010 device px): a 12 MP SDR JPEG to a
+  1600 px JPEG result in 179 ms, each fit 70 ms; an 8 MP PQ PNG to a 2000 px
+  HLG AVIF in 849 ms, fits 66 and 115 ms. S13 (36 MP) isn't in the
+  repository; W8 is measured in Task 4.
+- Not yet tried by a person: the Open… dialog and the profile and output
+  lists.
+- **Next:** wave 2, Task 2 (the native surface), in a fresh session.
+
+### Wave 2 (Task 2), 2026-12-18: done
+
+- **W1:** a child HWND per area (`WS_CHILD | WS_CLIPSIBLINGS`,
+  `WM_NCHITTEST` → `HTTRANSPARENT` so the mouse goes to Qt) with its own
+  flip-model swapchain (`CreateSwapChainForHwnd`, `FLIP_DISCARD`, 2
+  buffers) works under Qt Quick; no DirectComposition visual was needed.
+  One D3D11 device for both. Code: `src/windows/surface.rs`.
+- **W2:** FP16 scRGB works. On the RTX 5080 with Windows HDR on:
+  `CheckColorSpaceSupport` scRGB 0x3, HDR10 0x0, sRGB 0x0;
+  `SetColorSpace1(G10_NONE_P709)` succeeds; `IDXGIOutput6::GetDesc1`
+  reports HDR10, 10 bit, 0.3–1400 nits. Not yet tried with HDR off (W5,
+  Task 4).
+- **Drawing:** f32 → f16 (`half`), `UpdateSubresource` straight into the
+  back buffer, `Present(1, 0)`; no shaders. The child window is the
+  image's size, centred in the area, not the whole area. During a live
+  resize the window is placed at the old image fitted into the new area
+  and DWM stretches the buffers (`DXGI_SCALING_STRETCH`); `ResizeBuffers`
+  runs only when the refitted image arrives. _(My call, by the
+  implementer.)_ A preview with zoom or pan would need a full-area
+  swapchain and a draw path. Alpha is ignored (`DXGI_ALPHA_MODE_IGNORE`).
+- **W7:** a right-click `Menu { popupType: Popup.Window }` with no
+  enter/exit transitions draws above the surface. At 150 % an 800×450
+  image covers 800 device pixels (1:1). `preview.shutdown()` from
+  `onClosing` releases the swapchains before their windows; nothing was
+  left running. The Profile and Output combo popups aren't `Popup.Window`
+  yet, so they hide under the surface when they overlap it.
+- **Scripted live resize** (`MoveWindow`, 30 steps over 1 s): the surfaces
+  followed, stretched, and refit 1:1 about 150 ms after the last step.
+  The result area moves twice per layout step (its x and width change in
+  separate notifications); if the owner sees jitter, coalesce `report()`
+  with `Qt.callLater`.
+- **Outside the plan's file list** (allowed for a prototype): `bridge.rs`
+  (`attachSurfaces`, `setAreaGeometry`, `shutdown`), `cpp/helpers.*`
+  (`preview_window_id`), `qml/Main.qml`, `Cargo.toml` (`windows` 0.62 and
+  `half` 2, Windows only).
+- **Spike formatting:** don't run `cargo fmt` on the whole crate (no
+  `rustfmt.toml`; it rewrites Task 1's files). Format a new file alone with
+  `--config max_width=120`.
+- **For Task 4, by hand:** drag-resize by corners and edges, fast and slow
+  (lag, tearing, a black frame, the jump at the refit); flicker while Qt
+  repaints (hover, combo popups, busy indicator); move between displays at
+  100 % and 150 %, HDR on and off (the log's `surface …: display …` line
+  should change and the image refit 1:1); switch HDR off and on while
+  running; minimise, restore, maximise; close while a result is being
+  made.
+- **Next:** wave 3, Task 3 (brightness and gain maps), then Task 4 with the
+  owner, in a fresh session.
+
+### Wave 3 (Task 3), 2026-12-18: done
+
+- **W3, where the values come from** (all agree on this machine; the log
+  line `display: …` names the API of each value): the SDR white level from
+  `DisplayConfigGetDeviceInfo(GET_SDR_WHITE_LEVEL)` (1000 = 80 nits; 204
+  nits here), on the path whose source GDI name is the monitor's
+  `szDevice`; the peak and HDR on or off from `IDXGIOutput6::GetDesc1` of
+  the output with the window's `HMONITOR` (`MaxLuminance` 1400, `ColorSpace`
+  G2084 = HDR on; with HDR off sRGB, 160 nits, SDR white level 80 nits).
+  `GET_ADVANCED_COLOR_INFO` and WinRT `AdvancedColorInfo` are logged only
+  for comparison. Code: `src/windows/display.rs`.
+- **WinRT:** `IDisplayInformationStaticsInterop` isn't in the `windows`
+  crate, so it is called through its vtable. `GetForWindow` answers
+  `E_NOTIMPL` for Qt's window; `GetForMonitor` works. Subscribing to
+  `AdvancedColorInfoChanged` needs a `DispatcherQueue` on the GUI thread
+  (`CreateDispatcherQueueController`; 0x8000000E without), which Qt's loop
+  runs. The subscription stays with the monitor the window started on.
+- **Events** (a `Watcher` subclasses Qt's top-level window; the surfaces'
+  child windows get none):
+  - HDR on or off (Win+Alt+B, scripted): 2–3 WinRT
+    `AdvancedColorInfoChanged` and 1–2 `WM_DISPLAYCHANGE`, no
+    `WM_SETTINGCHANGE` or `WM_DPICHANGED`. The first WinRT event carries the
+    old peak, so the values are read 200 ms after the last event, and a
+    second read converges. The redraw came about 1 s after the toggle.
+  - A move to another display (scripted `MoveWindow`): only
+    `WM_WINDOWPOSCHANGED` with another `MonitorFromWindow`. Both displays
+    here have the same values.
+  - The SDR brightness slider: not tried (Task 4, by hand).
+  - A poll once a second stays in as a fallback; it never found a change
+    that no event announced.
+- **W4:** scRGB = working × SDR white / 80 (2.55 at 204 nits), in
+  `src/brightness.rs` (shared with Linux: `DisplayValues`, `headroom()`,
+  `scrgb_scale()`, `to_display()`). A change re-presents the kept f32
+  image with the new scale, no refit. With HDR off the scale is 1.0 and
+  the headroom 1.0 (the look is judged in Task 4, W5). Above the peak is
+  not clipped. The display values are those of the top-level window's
+  monitor, shared by both areas. _(My call, by the implementer.)_
+- **W6:** gain map JPEGs (a source and a result alike) are rendered at the
+  display's headroom (peak / SDR white = 6.86× here) by
+  `images::rendition_at`, a copy of the core's `gainmap::rendition` with
+  `gainmap::weight(&meta, headroom)` (the core's `convert_pixels` is
+  private, so the spike has its own). A headroom change renders both again
+  and refits. The result is still made from the base image's `Working`,
+  as the core does. The description line says "shown at headroom 6.86×,
+  weight 1.00".
+  - Weights: S8 at 6.86× 1.000, at 3.50× 0.746, at 2.33× 0.505, with HDR
+    off 0.000; S5 1.000 down to 3.5×.
+  - Rendition times (debug, opt-level 2, at the full source size): S8
+    (2272×2274) 142–181 ms, its 1599×1600 result 73–99 ms, S5 (800×450)
+    25–31 ms. Fits 40–50 ms.
+- **Testing aid:** `PREVIEW_SDR_WHITE_NITS=<n>` overrides the SDR white
+  level read from the system.
+- **For Task 4, by hand:** the SDR brightness slider (which events arrive;
+  whether dragging floods the worker with renditions, which aren't
+  coalesced); a move to a display with other values; the look with HDR off
+  (is scale 1.0 right?); the Chrome comparison.
+- **Next:** Task 4 with the owner.
+
+### Wave 3 (Task 4), 2026-12-18: done
+
+- **The owner's checks:** everything under **Checked another way** looked
+  correct by eye (HDR on and off, two slider positions, resizes, moves
+  between displays, popups, 150 %).
+- **W8** (S13, release build, area 1032×1010 device px, "HDR AVIF"
+  output): about 2.4 s from choosing the file to both images shown (the
+  result 2.0 s, fits 217 and 168 ms); about 0.35 s after a resize; peak
+  working set about 2.1 GB, 565 MB once shown. Measured by the
+  orchestrator. _(My call:_ the owner left W8 to the orchestrator.)
+- **The SDR brightness slider** (the owner's log): 2 WinRT
+  `AdvancedColorInfoChanged` per step, with the new SDR white level
+  already in them, and no Win32 message; both surfaces redrew in the same
+  second.
+- **Gain map JPEGs and the slider** (the owner's second log, a gain map
+  JPEG result): one rendition per step, 78–82 ms plus a 36–42 ms fit; two
+  steps in one second didn't pile up. Renditions aren't coalesced, so
+  REQ-PREV should render only the latest headroom (in the report).
+- **Wrap-up written:** the report, D-4, the brief's §3 Windows, the MVP's
+  risk and status. The plan's status goes to **Done** with the pull
+  request's number.
+
+### Outside the plan, 2026-12-18
+
+- CI on Linux failed on `ac_cli_007_a_second_ctrl_c_stops_at_once`, as it
+  had once on `master` (09:39): its two `kill -INT` were sent back to back,
+  and Linux merged them into one SIGINT, which only cancels (exit 1, not
+  130). The test now waits 200 ms between them. Fixed in this pull request
+  at the owner's request; the CLI was right.
