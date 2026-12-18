@@ -1,6 +1,6 @@
 # Preview prototype, Windows
 
-> Status: **In progress** (tasks 3 of 4)
+> Status: **In progress** (tasks 4 of 4)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Can start at once: it
 > needs only the core, which is merged.
 
@@ -287,3 +287,20 @@ Filled in during the prototype.
   coalesced); a move to a display with other values; the look with HDR off
   (is scale 1.0 right?); the Chrome comparison.
 - **Next:** Task 4 with the owner.
+
+### Wave 3 (Task 4), 2026-12-18: done
+
+- **The owner's checks:** everything under **Checked another way** looked
+  correct by eye (HDR on and off, two slider positions, resizes, moves
+  between displays, popups, 150 %).
+- **W8** (S13, release build, area 1032×1010 device px, "HDR AVIF"
+  output): about 2.4 s from choosing the file to both images shown (the
+  result 2.0 s, fits 217 and 168 ms); about 0.35 s after a resize; peak
+  working set about 2.1 GB, 565 MB once shown. Measured by the
+  orchestrator. _(My call:_ the owner left W8 to the orchestrator.)
+- **Still open** (in the report): which event carries the SDR brightness
+  slider (the redraw worked, the log wasn't kept), and whether dragging it
+  queues up gain map renditions.
+- **Wrap-up written:** the report, D-4, the brief's §3 Windows, the MVP's
+  risk and status. The plan's status goes to **Done** with the pull
+  request's number.
