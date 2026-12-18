@@ -44,13 +44,22 @@ to their pull requests instead.
 | [Profiles](2026-12-17-profiles.md) | The profile model and store, the CLI's `profile` | Requirements for profiles and batches | Done (#16) |
 | [Batches](2026-12-17-batches.md) | Adding source images, naming, checks, running, the CLI's `run` | Profiles | Done (#17) |
 
-**Part E, later steps (not planned yet).** Each step starts with its
+**Part E, rendering and HDR PNG prototypes (MVP step 3).** Prototypes
+([specs.md](../process/specs.md#prototypes)): no requirement files; the
+owner's approval of each plan starts it.
+
+| Plan | Builds | Needs | Status |
+| --- | --- | --- | --- |
+| [Preview prototype, Windows](2026-12-18-preview-prototype-windows.md) | `spikes/preview` with the Windows surface; its report and D-4 | Core, part 3 | Approved |
+| [Preview prototype, Linux](2026-12-18-preview-prototype-linux.md) | The Linux surface in `spikes/preview`; its report, D-4 | Preview prototype, Windows | Approved |
+| [HDR PNG prototype](2026-12-18-hdr-png-prototype.md) | New HDR PNG samples, `spikes/png-chunks`, its report | Core, part 3 | Approved |
+
+**Part F, later steps (not planned yet).** Each step starts with its
 requirement files, which the owner reviews before its plans are written.
 
 | Plan | Builds | Needs | Status |
 | --- | --- | --- | --- |
-| Rendering prototypes (MVP step 3) | The preview on Windows and Linux; the HDR PNG prototype | MVP scope | Not planned |
-| Main window and preview (MVP step 5) | REQ-PREV, REQ-UI, then their plans; whether a result may overwrite a JPEG that is in the batch (on Windows libvips keeps a JPEG it read mapped, so writing over it fails; see the Batches plan's notes) | Rendering prototypes; Batches | Not planned |
+| Main window and preview (MVP step 5) | REQ-PREV, REQ-UI, then their plans; whether a result may overwrite a JPEG that is in the batch (on Windows libvips keeps a JPEG it read mapped, so writing over it fails; see the Batches plan's notes) | Preview prototype, Linux; HDR PNG prototype; Batches | Not planned |
 | Packages (MVP step 6) | REQ-PKG, then its plans; the release build | Main window and preview | Not planned |
 | Release tool (MVP step 7) | REQ-REL-006 to 008 | Packages | Not planned |
 | Exit check (MVP step 8) | The exit criteria on the four installed packages | Release tool | Not planned |
@@ -66,7 +75,10 @@ branch.
 3. Core, part 3.
 4. Profiles, then batches. The rendering prototypes can still run beside
    them.
-5. Main window and preview, then packages, then the release tool, then the
+5. The Windows preview prototype and the HDR PNG prototype, side by side;
+   then the Linux preview prototype (on the owner's Fedora desktop, not
+   WSL), which builds on the Windows one's crate.
+6. Main window and preview, then packages, then the release tool, then the
    exit check.
 
 ## Gates
@@ -76,6 +88,10 @@ branch.
 - **Plans:** the owner approves each plan before it starts.
 - **Core, parts 2a, 2b and 3:** the owner's browser check of the `check`
   page (MVP exit criterion 3).
+- **Preview prototypes:** the owner compares the preview with the browser
+  on an HDR and an SDR display, on each platform.
+- **HDR PNG prototype:** the owner's browser check of the new samples, and
+  a decision on any repair the Resolve repair doesn't cover.
 - **Main window and preview:** the owner checks the preview on both
   platforms.
 - **Exit check:** the owner checks the installed packages.
