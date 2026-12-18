@@ -21,6 +21,8 @@ toml = "1"
 png = "0.18"
 # The XMP editor (REQ-META-007).
 quick-xml = "0.42.0"
+# Ctrl+C in the CLI's `run` cancels the run (REQ-BATCH-006).
+ctrlc = "=3.5.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

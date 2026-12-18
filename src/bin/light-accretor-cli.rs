@@ -7,16 +7,22 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand, ValueEnum};
+
+use light_accretor::batch::check::{Problem, check as check_batch};
+use light_accretor::batch::run::{Existing, run as run_batch};
+use light_accretor::batch::sources::Batch;
 use light_accretor::check;
 use light_accretor::encode::Target;
+use light_accretor::process;
 use light_accretor::profile::model::ProfileOutput;
 use light_accretor::profile::store::{Store, to_toml};
 use light_accretor::settings::{Output, parse_output_pairs};
 use light_accretor::source::Source;
-use light_accretor::{Error, process};
 
 #[derive(Parser)]
 #[command(
@@ -85,6 +91,28 @@ enum Command {
         #[command(subcommand)]
         action: ProfileAction,
     },
+    /// Run a profile on a batch and write its results (REQ-BATCH)
+    Run {
+        /// The profile's name
+        #[arg(long)]
+        profile: String,
+        /// Source images, or folders whose supported files are added
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// The folder of the profiles, instead of the configuration folder
+        #[arg(long, value_name = "FOLDER")]
+        profiles: Option<PathBuf>,
+        /// What to do with results that already exist; without it they are
+        /// listed and nothing is written
+        #[arg(long, value_enum)]
+        existing: Option<ExistingArg>,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ExistingArg {
+    Overwrite,
+    Skip,
 }
 
 #[derive(Subcommand)]
@@ -131,6 +159,12 @@ fn main() -> ExitCode {
             }
         },
         Command::Check { samples, out } => run_check(&samples, &out),
+        Command::Run {
+            profile,
+            paths,
+            profiles,
+            existing,
+        } => run_profile_on_batch(&profile, &paths, profiles, existing),
         Command::Profile { profiles, action } => match run_profile(profiles, action) {
             Ok(code) => return ExitCode::from(code),
             Err(e) => Err(e),
@@ -213,34 +247,26 @@ fn outputs(settings: Option<&Path>, set: &[String]) -> Result<Vec<Output>, Strin
     })
 }
 
-/// The source images: files as given, and the supported files directly
-/// inside folders (REQ-CLI-003).
-fn sources(paths: &[PathBuf]) -> Result<Vec<(PathBuf, bool)>> {
-    let mut out = Vec::new();
-    for p in paths {
-        if p.is_dir() {
-            let mut entries: Vec<PathBuf> = std::fs::read_dir(p)
-                .with_context(|| p.display().to_string())?
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|e| e.is_file())
-                .collect();
-            entries.sort();
-            out.extend(entries.into_iter().map(|e| (e, true)));
-        } else {
-            out.push((p.clone(), false));
+/// Adds `paths` to a batch as REQ-BATCH-001 says; each rejected path is
+/// reported on stderr and clears the returned flag.
+fn add_to_batch(paths: &[PathBuf]) -> (Batch, bool) {
+    let mut batch = Batch::new();
+    let mut ok = true;
+    for path in paths {
+        for (rejected, e) in batch.add(path).rejected {
+            ok = false;
+            eprintln!("{}: {e}", rejected.display());
         }
     }
-    Ok(out)
+    (batch, ok)
 }
 
 fn convert(paths: &[PathBuf], out: &Path, outputs: &[Output]) -> Result<bool> {
     std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
-    let mut ok = true;
-    for (path, from_folder) in sources(paths)? {
-        let source = match Source::open(&path) {
+    let (batch, mut ok) = add_to_batch(paths);
+    for path in batch.paths() {
+        let source = match Source::open(path) {
             Ok(s) => s,
-            // Folders skip unsupported files without an error.
-            Err(Error::NotSupported(_)) if from_folder => continue,
             Err(e) => {
                 ok = false;
                 eprintln!("{}: {e}", path.display());
@@ -301,6 +327,112 @@ fn run_check(samples: &Path, out: &Path) -> Result<bool> {
         out.join("index.html").display()
     );
     Ok(report.failed == 0)
+}
+
+// ---------------------------------------------------------------- run
+
+/// Runs a profile on a batch (REQ-CLI-007). `Ok(false)` is exit code 1.
+fn run_profile_on_batch(
+    name: &str,
+    paths: &[PathBuf],
+    folder: Option<PathBuf>,
+    existing: Option<ExistingArg>,
+) -> Result<bool> {
+    let folder = match folder {
+        Some(f) => f,
+        None => Store::default_folder()?,
+    };
+    let (store, unreadable) = Store::open(&folder);
+    let Some(profile) = store.get(name) else {
+        // The profile may be in one of the files that can't be read.
+        for u in &unreadable {
+            eprintln!("unreadable: {}: {}", u.path.display(), u.reason);
+        }
+        anyhow::bail!("no profile named {name:?}");
+    };
+    // A rejected path is reported, but doesn't change the exit code: that
+    // counts the checks and the results only (REQ-CLI-007).
+    let (batch, _) = add_to_batch(paths);
+
+    let plan = match check_batch(&batch, profile) {
+        Ok(plan) => plan,
+        Err(problems) => {
+            for problem in problems {
+                match problem {
+                    Problem::Empty => eprintln!("error: the batch has no source images"),
+                    Problem::Invalid(e) => eprintln!("error: {e}"),
+                    Problem::Collision { path, by } => {
+                        eprintln!("error: collision: {} would be written by", path.display());
+                        for (source, output) in by {
+                            eprintln!("  {} ({output})", source.display());
+                        }
+                    }
+                    Problem::OverwritesSource(path) => {
+                        eprintln!(
+                            "error: a result would overwrite the source image {}",
+                            path.display()
+                        );
+                    }
+                }
+            }
+            return Ok(false);
+        }
+    };
+
+    // Cancel is the answer when results exist and `--existing` isn't given.
+    let existing = match existing {
+        Some(ExistingArg::Overwrite) => Existing::Overwrite,
+        Some(ExistingArg::Skip) => Existing::Skip,
+        None if !plan.existing.is_empty() => {
+            eprintln!(
+                "{} results already exist; pass --existing overwrite or skip:",
+                plan.existing.len()
+            );
+            for path in &plan.existing {
+                eprintln!("  {}", path.display());
+            }
+            return Ok(false);
+        }
+        None => Existing::Overwrite,
+    };
+
+    // Ctrl+C cancels the run (REQ-BATCH-006); a second one stops the CLI at
+    // once, with exit code 130 (REQ-CLI-007). Without a handler the run just
+    // can't be cancelled.
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancel);
+    let _ = ctrlc::set_handler(move || {
+        if flag.swap(true, Ordering::SeqCst) {
+            std::process::exit(130);
+        }
+    });
+
+    let outputs = profile.outputs()?;
+    let summary = run_batch(&plan, &outputs, existing, &cancel, &mut |p| {
+        // The last report (done == total) only closes the run.
+        if let Some(planned) = plan.results.get(p.done) {
+            let place = planned.path.as_deref().unwrap_or(&planned.source).display();
+            println!(
+                "[{}/{}] {place}  (image {} of {}, output {})",
+                p.done + 1,
+                p.total,
+                p.image,
+                p.images,
+                p.output
+            );
+        }
+    });
+    println!(
+        "{} written, {} skipped, {} failed, {} not run",
+        summary.written,
+        summary.skipped,
+        summary.failed.len(),
+        summary.not_run
+    );
+    for (source, output, e) in &summary.failed {
+        println!("{} ({output}): {e}", source.display());
+    }
+    Ok(summary.failed.is_empty() && summary.not_run == 0)
 }
 
 // ---------------------------------------------------------------- profile

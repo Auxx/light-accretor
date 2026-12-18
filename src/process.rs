@@ -8,6 +8,7 @@ use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::batch::naming;
 use crate::encode::{self, Resolved};
 use crate::hdr::gainmap;
 use crate::hdr::peak::{self, Peak};
@@ -30,14 +31,12 @@ pub struct Processed {
     pub elapsed: Duration,
 }
 
-/// The result's file name: `<source name without extension>-<output
-/// name>.<extension>` (REQ-CLI-003).
-pub fn result_name(source: &Path, output: &Output) -> String {
-    let stem = source
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    format!("{stem}-{}.{}", output.name, output.format.extension())
+/// The result's file name: the output's pattern (default `{name}-{output}`)
+/// and the format's extension (REQ-CLI-003, REQ-BATCH-002). The size for
+/// `{width}` and `{height}` comes from the source's header.
+pub fn result_name(source: &Source, output: &Output) -> Result<String> {
+    let (w, h) = source.upright_size();
+    naming::file_name(&source.path, (w.max(0) as u32, h.max(0) as u32), output)
 }
 
 /// Encodes one result of a source in memory: resolves the output against
@@ -242,26 +241,54 @@ pub fn process(source: &Source, outputs: &[Output], folder: &Path) -> Vec<Result
     let working = match source.decode() {
         Ok(w) => w,
         Err(e) => {
-            let msg = e.to_string();
-            return outputs.iter().map(|_| Err(clone_error(&e, &msg))).collect();
+            return outputs.iter().map(|_| Err(clone_error(&e))).collect();
         }
     };
     let cache = SourceCache::new();
     outputs
         .iter()
         .map(|o| {
-            let path = folder.join(result_name(&source.path, o));
+            let path = folder.join(result_name(source, o)?);
             process_output_cached(source, &working, o, &path, &cache)
         })
         .collect()
 }
 
-fn clone_error(e: &Error, msg: &str) -> Error {
+/// A copy of `e`, for each result of a source image that failed once:
+/// `Error` isn't `Clone`, because `std::io::Error` isn't. An I/O error keeps
+/// its kind and its message.
+pub(crate) fn clone_error(e: &Error) -> Error {
     match e {
         Error::NotSupported(m) => Error::NotSupported(m.clone()),
         Error::Damaged(m) => Error::Damaged(m.clone()),
+        Error::Setting {
+            output,
+            key,
+            message,
+        } => Error::Setting {
+            output: output.clone(),
+            key: key.clone(),
+            message: message.clone(),
+        },
+        Error::Name(m) => Error::Name(m.clone()),
+        Error::Profile(m) => Error::Profile(m.clone()),
+        Error::TooLarge {
+            format,
+            width,
+            height,
+            limit,
+        } => Error::TooLarge {
+            format,
+            width: *width,
+            height: *height,
+            limit: *limit,
+        },
         Error::NotImplemented(m) => Error::NotImplemented(m.clone()),
-        _ => Error::Vips(msg.to_string()),
+        Error::Vips(m) => Error::Vips(m.clone()),
+        Error::Io { path, source } => Error::Io {
+            path: path.clone(),
+            source: std::io::Error::new(source.kind(), source.to_string()),
+        },
     }
 }
 

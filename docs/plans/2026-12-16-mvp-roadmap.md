@@ -42,7 +42,7 @@ to their pull requests instead.
 | --- | --- | --- | --- |
 | Requirements for profiles and batches (no plan file) | REQ-PROF, REQ-BATCH, REQ-CLI-006 and 007 | Core, part 3 | Done (#13) |
 | [Profiles](2026-12-17-profiles.md) | The profile model and store, the CLI's `profile` | Requirements for profiles and batches | Done (#16) |
-| [Batches](2026-12-17-batches.md) | Adding source images, naming, checks, running, the CLI's `run` | Profiles | Approved |
+| [Batches](2026-12-17-batches.md) | Adding source images, naming, checks, running, the CLI's `run` | Profiles | Done (#17) |
 
 **Part E, later steps (not planned yet).** Each step starts with its
 requirement files, which the owner reviews before its plans are written.
@@ -50,7 +50,7 @@ requirement files, which the owner reviews before its plans are written.
 | Plan | Builds | Needs | Status |
 | --- | --- | --- | --- |
 | Rendering prototypes (MVP step 3) | The preview on Windows and Linux; the HDR PNG prototype | MVP scope | Not planned |
-| Main window and preview (MVP step 5) | REQ-PREV, REQ-UI, then their plans | Rendering prototypes; Batches | Not planned |
+| Main window and preview (MVP step 5) | REQ-PREV, REQ-UI, then their plans; whether a result may overwrite a JPEG that is in the batch (on Windows libvips keeps a JPEG it read mapped, so writing over it fails; see the Batches plan's notes) | Rendering prototypes; Batches | Not planned |
 | Packages (MVP step 6) | REQ-PKG, then its plans; the release build | Main window and preview | Not planned |
 | Release tool (MVP step 7) | REQ-REL-006 to 008 | Packages | Not planned |
 | Exit check (MVP step 8) | The exit criteria on the four installed packages | Release tool | Not planned |

@@ -1320,3 +1320,332 @@ fn ac_cli_006_1_a_name_with_spaces_around_it_is_saved_trimmed() {
     );
     assert!(files(&profiles).is_empty());
 }
+
+// ---------------------------------------------------------------- REQ-CLI-007
+
+#[test]
+fn ac_cli_001_help_lists_five_commands() {
+    let run = cli(&["--help"]);
+    assert!(run.status.success());
+    let help = text(&run.stdout);
+    for command in ["inspect", "convert", "check", "profile", "run"] {
+        assert!(
+            help.lines()
+                .any(|l| l.trim_start().starts_with(&format!("{command} "))),
+            "{command}: {help}"
+        );
+    }
+}
+
+const THUMB_AND_FULL: &str = r#"
+[[output]]
+name = "thumb"
+format = "avif"
+fit = "long-edge"
+long-edge = 1000
+
+[[output]]
+name = "full"
+format = "jpeg"
+"#;
+
+const SAME_PNG_NAME: &str = r#"
+[[output]]
+name = "a"
+format = "png"
+pattern = "{name}"
+folder = "out"
+
+[[output]]
+name = "b"
+format = "png"
+pattern = "{name}"
+folder = "out"
+"#;
+
+const RESULTS: [&str; 4] = [
+    "android2-thumb.avif",
+    "android2-full.jpg",
+    "fh-thumb.avif",
+    "fh-full.jpg",
+];
+
+/// A temporary folder with the two samples and a profile "Web" made from
+/// `settings` in `profiles/`.
+fn run_setup(settings: &str) -> tempfile::TempDir {
+    let dir = temp();
+    for sample in ["android2.jpg", "fh.png"] {
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("samples")
+                .join(sample),
+            dir.path().join(sample),
+        )
+        .unwrap();
+    }
+    let file = settings_file(dir.path(), settings);
+    let profiles = dir.path().join("profiles");
+    let saved = profile_cli(&profiles, &["save", "Web", "--settings", &file]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    dir
+}
+
+fn run_cli(dir: &Path, extra: &[&str]) -> Run {
+    let profiles = dir.join("profiles");
+    let a = dir.join("android2.jpg");
+    let b = dir.join("fh.png");
+    let mut args = vec![
+        "run",
+        "--profile",
+        "Web",
+        a.to_str().unwrap(),
+        b.to_str().unwrap(),
+        "--profiles",
+        profiles.to_str().unwrap(),
+    ];
+    args.extend_from_slice(extra);
+    cli(&args)
+}
+
+fn result_bytes(dir: &Path) -> Vec<Vec<u8>> {
+    RESULTS
+        .iter()
+        .map(|n| std::fs::read(dir.join(n)).unwrap_or_default())
+        .collect()
+}
+
+fn summary_line(out: &str) -> &str {
+    out.lines()
+        .find(|l| l.contains(" written, "))
+        .unwrap_or_else(|| panic!("no summary in {out}"))
+}
+
+#[test]
+fn ac_cli_007_1_run_writes_the_results_and_prints_the_summary() {
+    let dir = run_setup(THUMB_AND_FULL);
+    let run = run_cli(dir.path(), &[]);
+    let out = text(&run.stdout);
+    assert_eq!(run.status.code(), Some(0), "{out}{}", text(&run.stderr));
+    for name in RESULTS {
+        assert!(dir.path().join(name).is_file(), "{name} missing: {out}");
+    }
+    let lines: Vec<&str> = out.lines().filter(|l| l.starts_with('[')).collect();
+    assert_eq!(lines.len(), 4, "{out}");
+    assert!(lines[0].starts_with("[1/4]"), "{}", lines[0]);
+    assert!(lines[0].contains("image 1 of 2"), "{}", lines[0]);
+    assert!(lines[3].contains("image 2 of 2"), "{}", lines[3]);
+    for (line, name) in lines.iter().zip(RESULTS) {
+        assert!(line.contains(name), "{line}");
+    }
+    assert!(
+        summary_line(&out).starts_with("4 written, 0 skipped, 0 failed, 0 not run"),
+        "{out}"
+    );
+}
+
+#[test]
+fn ac_cli_007_2_existing_results_cancel_skip_or_overwrite() {
+    let dir = run_setup(THUMB_AND_FULL);
+    assert_eq!(run_cli(dir.path(), &[]).status.code(), Some(0));
+    let before = result_bytes(dir.path());
+
+    // No --existing: lists them, exits with 1, changes nothing.
+    let run = run_cli(dir.path(), &[]);
+    assert_eq!(run.status.code(), Some(1));
+    let err = text(&run.stderr);
+    for name in RESULTS {
+        assert!(err.contains(name), "{name} not listed: {err}");
+    }
+    assert!(!text(&run.stdout).contains(" written, "));
+    assert_eq!(result_bytes(dir.path()), before);
+
+    let run = run_cli(dir.path(), &["--existing", "skip"]);
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    assert!(
+        summary_line(&text(&run.stdout)).starts_with("0 written, 4 skipped, 0 failed, 0 not run"),
+        "{}",
+        text(&run.stdout)
+    );
+    assert_eq!(result_bytes(dir.path()), before);
+
+    let run = run_cli(dir.path(), &["--existing", "overwrite"]);
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    assert!(
+        summary_line(&text(&run.stdout)).starts_with("4 written, 0 skipped, 0 failed, 0 not run"),
+        "{}",
+        text(&run.stdout)
+    );
+}
+
+#[test]
+fn ac_cli_007_3_a_collision_stops_the_run_and_writes_nothing() {
+    let dir = run_setup(SAME_PNG_NAME);
+    let fh = dir.path().join("fh.png");
+    let profiles = dir.path().join("profiles");
+    let before = files(dir.path());
+    let run = cli(&[
+        "run",
+        "--profile",
+        "Web",
+        fh.to_str().unwrap(),
+        "--profiles",
+        profiles.to_str().unwrap(),
+    ]);
+    assert_eq!(run.status.code(), Some(1));
+    let err = text(&run.stderr);
+    assert!(err.contains("collision"), "{err}");
+    // The path, and each source image with the output that would write it.
+    assert!(
+        err.contains(&format!(
+            "{}",
+            dir.path().join("out").join("fh.png").display()
+        )),
+        "{err}"
+    );
+    assert!(
+        err.contains("fh.png (a)") && err.contains("fh.png (b)"),
+        "{err}"
+    );
+    assert!(!text(&run.stdout).contains(" written, "));
+    assert_eq!(files(dir.path()), before);
+    assert!(!dir.path().join("out").exists());
+}
+
+#[test]
+fn ac_cli_007_a_rejected_path_does_not_change_the_exit_code() {
+    let dir = run_setup(THUMB_AND_FULL);
+    let text_file = dir.path().join("notes.jpg");
+    std::fs::write(&text_file, "this is not an image\n").unwrap();
+    let run = run_cli(dir.path(), &[text_file.to_str().unwrap()]);
+    let err = text(&run.stderr);
+    // The rejected path is reported, but REQ-CLI-007's exit code counts
+    // only the checks and the results.
+    assert!(err.contains("notes.jpg"), "{err}");
+    assert!(
+        summary_line(&text(&run.stdout)).starts_with("4 written, 0 skipped, 0 failed, 0 not run"),
+        "{}",
+        text(&run.stdout)
+    );
+    assert_eq!(run.status.code(), Some(0), "{err}");
+}
+
+#[test]
+fn ac_cli_007_an_unreadable_profile_is_reported_with_its_reason() {
+    let dir = run_setup(THUMB_AND_FULL);
+    let profiles = dir.path().join("profiles");
+    std::fs::write(profiles.join("Broken.toml"), "[[output]\nname = \n").unwrap();
+    let fh = dir.path().join("fh.png");
+    let run = cli(&[
+        "run",
+        "--profile",
+        "Broken",
+        fh.to_str().unwrap(),
+        "--profiles",
+        profiles.to_str().unwrap(),
+    ]);
+    assert_eq!(run.status.code(), Some(1));
+    let err = text(&run.stderr);
+    assert!(err.contains("Broken.toml"), "{err}");
+}
+
+/// Starts `run` on 40 copies of `fh.png` with an AVIF output and returns the
+/// child, a channel of its stdout lines and the folder.
+#[cfg(unix)]
+fn run_many() -> (
+    std::process::Child,
+    std::sync::mpsc::Receiver<String>,
+    tempfile::TempDir,
+) {
+    use std::io::BufRead;
+    let dir = run_setup("[[output]]\nname = \"thumb\"\nformat = \"avif\"\nfolder = \"out\"\n");
+    let src = dir.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    for i in 0..40 {
+        std::fs::copy(
+            dir.path().join("fh.png"),
+            src.join(format!("img{i:02}.png")),
+        )
+        .unwrap();
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_light-accretor-cli"))
+        .args(["run", "--profile", "Web"])
+        .arg(&src)
+        .arg("--profiles")
+        .arg(dir.path().join("profiles"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the CLI runs");
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(|l| l.ok())
+        {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    (child, rx, dir)
+}
+
+/// Waits for the line of the second result, so that the run is under way.
+#[cfg(unix)]
+fn wait_for_second_result(rx: &std::sync::mpsc::Receiver<String>) -> Vec<String> {
+    let mut seen = Vec::new();
+    loop {
+        let line = rx
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("the run reports its results");
+        let second = line.starts_with("[2/");
+        seen.push(line);
+        if second {
+            return seen;
+        }
+    }
+}
+
+#[cfg(unix)]
+fn interrupt(child: &std::process::Child) {
+    let status = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn ac_cli_007_ctrl_c_cancels_the_run_with_a_summary() {
+    let (mut child, rx, dir) = run_many();
+    let mut lines = wait_for_second_result(&rx);
+    interrupt(&child);
+    let status = child.wait().unwrap();
+    lines.extend(rx.iter());
+    let out = lines.join("\n");
+    assert_eq!(status.code(), Some(1), "{out}");
+    let summary = summary_line(&out);
+    assert!(!summary.ends_with(" 0 not run"), "{summary}");
+    assert!(
+        files(&dir.path().join("src").join("out"))
+            .iter()
+            .all(|n| !n.ends_with(".part")),
+        "a .part file is left"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ac_cli_007_a_second_ctrl_c_stops_at_once() {
+    let (mut child, rx, _dir) = run_many();
+    let mut lines = wait_for_second_result(&rx);
+    interrupt(&child);
+    interrupt(&child);
+    let status = child.wait().unwrap();
+    lines.extend(rx.iter());
+    let out = lines.join("\n");
+    assert_eq!(status.code(), Some(130), "{out}");
+    assert!(!out.contains(" written, "), "{out}");
+}

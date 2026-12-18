@@ -29,7 +29,9 @@ pub fn temp() -> tempfile::TempDir {
 
 /// Writes one result of a source into `dir`.
 pub fn write(source: &Source, working: &Working, output: &Output, dir: &Path) -> Processed {
-    let path = dir.join(process::result_name(&source.path, output));
+    let name = process::result_name(source, output)
+        .unwrap_or_else(|e| panic!("{} → {}: {e}", source.path.display(), output.name));
+    let path = dir.join(name);
     process::process_output(source, working, output, &path)
         .unwrap_or_else(|e| panic!("{} → {}: {e}", source.path.display(), output.name))
 }
