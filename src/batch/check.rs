@@ -3,7 +3,7 @@
 //! is written and no folder is created here.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::batch::naming;
 use crate::batch::sources::Batch;
@@ -146,18 +146,24 @@ pub fn check(batch: &Batch, profile: &Profile) -> Result<RunPlan, Vec<Problem>> 
     Ok(RunPlan { results, existing })
 }
 
-/// The key two paths are compared by: the folder resolved as far as it
-/// exists (it may not exist yet, and is never created), the rest and the file
-/// name appended; in lower case on Windows.
+/// The key two paths are compared by: an existing file canonicalized, so that
+/// a symbolic link is the file it points to; otherwise the folder resolved as
+/// far as it exists (it may not exist yet, and is never created) and the file
+/// name appended. In lower case on Windows.
 fn key(path: &Path, folders: &mut HashMap<PathBuf, PathBuf>) -> PathBuf {
-    let folder = path.parent().unwrap_or_else(|| Path::new(""));
-    let resolved = folders
-        .entry(folder.to_path_buf())
-        .or_insert_with(|| resolve_folder(folder))
-        .clone();
-    let key = match path.file_name() {
-        Some(name) => resolved.join(name),
-        None => resolved,
+    let key = match std::fs::canonicalize(path) {
+        Ok(file) => file,
+        Err(_) => {
+            let folder = path.parent().unwrap_or_else(|| Path::new(""));
+            let resolved = folders
+                .entry(folder.to_path_buf())
+                .or_insert_with(|| resolve_folder(folder))
+                .clone();
+            match path.file_name() {
+                Some(name) => resolved.join(name),
+                None => resolved,
+            }
+        }
     };
     #[cfg(windows)]
     let key = PathBuf::from(key.to_string_lossy().to_lowercase());
@@ -165,30 +171,37 @@ fn key(path: &Path, folders: &mut HashMap<PathBuf, PathBuf>) -> PathBuf {
 }
 
 /// The deepest existing ancestor of `folder`, canonicalized, with the
-/// components below it appended.
+/// components below it applied: `..` goes up from the folder before it, even
+/// when that folder doesn't exist yet, and `.` is dropped.
 fn resolve_folder(folder: &Path) -> PathBuf {
-    let mut existing = folder;
-    let mut rest = Vec::new();
-    loop {
-        let start = if existing.as_os_str().is_empty() {
+    let start = if folder.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        folder
+    };
+    for ancestor in start.ancestors() {
+        let base = if ancestor.as_os_str().is_empty() {
             Path::new(".")
         } else {
-            existing
+            ancestor
         };
-        if let Ok(base) = std::fs::canonicalize(start) {
-            let mut resolved = base;
-            for name in rest.iter().rev() {
-                resolved.push(name);
+        let Ok(mut resolved) = std::fs::canonicalize(base) else {
+            continue;
+        };
+        let Ok(rest) = start.strip_prefix(ancestor) else {
+            break;
+        };
+        for part in rest.components() {
+            match part {
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                Component::Normal(name) => resolved.push(name),
+                Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
             }
-            return resolved;
         }
-        match (existing.file_name(), existing.parent()) {
-            (Some(name), Some(parent)) => {
-                rest.push(name);
-                existing = parent;
-            }
-            // Nothing of it exists, or it ends in `..`: as it is.
-            _ => return folder.to_path_buf(),
-        }
+        return resolved;
     }
+    // Nothing of it exists: as it is.
+    folder.to_path_buf()
 }

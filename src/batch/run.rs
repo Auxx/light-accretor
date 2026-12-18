@@ -114,7 +114,7 @@ pub fn run(
         progress(&report);
         last = Some(report);
 
-        match write_one(planned, output, existing, plan, &mut current) {
+        match write_one(planned, output, existing, &mut current) {
             Ok(Done::Written) => summary.written += 1,
             Ok(Done::Skipped) => summary.skipped += 1,
             Err(e) => summary
@@ -140,13 +140,14 @@ fn write_one(
     planned: &Planned,
     output: &Output,
     existing: Existing,
-    plan: &RunPlan,
     current: &mut Current,
 ) -> Result<Done, Error> {
     let Some(path) = &planned.path else {
         return Err(planned_error(planned, output));
     };
-    if existing == Existing::Skip && plan.existing.contains(path) {
+    // Whether it exists when its turn comes, not when the run was checked
+    // (REQ-BATCH-004).
+    if existing == Existing::Skip && path.exists() {
         return Ok(Done::Skipped);
     }
 
@@ -158,7 +159,7 @@ fn write_one(
     }
     let loaded = match current {
         Current::Ready(loaded) => loaded,
-        Current::Failed(e) => return Err(clone_error(e, &e.to_string())),
+        Current::Failed(e) => return Err(clone_error(e)),
         // Opened just above.
         Current::Unopened => return Err(Error::Damaged(planned.source.display().to_string())),
     };

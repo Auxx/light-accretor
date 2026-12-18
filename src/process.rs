@@ -241,8 +241,7 @@ pub fn process(source: &Source, outputs: &[Output], folder: &Path) -> Vec<Result
     let working = match source.decode() {
         Ok(w) => w,
         Err(e) => {
-            let msg = e.to_string();
-            return outputs.iter().map(|_| Err(clone_error(&e, &msg))).collect();
+            return outputs.iter().map(|_| Err(clone_error(&e))).collect();
         }
     };
     let cache = SourceCache::new();
@@ -255,12 +254,41 @@ pub fn process(source: &Source, outputs: &[Output], folder: &Path) -> Vec<Result
         .collect()
 }
 
-pub(crate) fn clone_error(e: &Error, msg: &str) -> Error {
+/// A copy of `e`, for each result of a source image that failed once:
+/// `Error` isn't `Clone`, because `std::io::Error` isn't. An I/O error keeps
+/// its kind and its message.
+pub(crate) fn clone_error(e: &Error) -> Error {
     match e {
         Error::NotSupported(m) => Error::NotSupported(m.clone()),
         Error::Damaged(m) => Error::Damaged(m.clone()),
+        Error::Setting {
+            output,
+            key,
+            message,
+        } => Error::Setting {
+            output: output.clone(),
+            key: key.clone(),
+            message: message.clone(),
+        },
+        Error::Name(m) => Error::Name(m.clone()),
+        Error::Profile(m) => Error::Profile(m.clone()),
+        Error::TooLarge {
+            format,
+            width,
+            height,
+            limit,
+        } => Error::TooLarge {
+            format,
+            width: *width,
+            height: *height,
+            limit: *limit,
+        },
         Error::NotImplemented(m) => Error::NotImplemented(m.clone()),
-        _ => Error::Vips(msg.to_string()),
+        Error::Vips(m) => Error::Vips(m.clone()),
+        Error::Io { path, source } => Error::Io {
+            path: path.clone(),
+            source: std::io::Error::new(source.kind(), source.to_string()),
+        },
     }
 }
 

@@ -81,9 +81,11 @@ outside a token, or any character an output name may not have
 (REQ-PROF-002), which includes `/` and `\`: folders go in the folder setting.
 _(My call.)_
 
-A file name that comes out empty, longer than 255 bytes with its extension,
+A file name that comes out empty, longer than 250 bytes with its extension,
 or ending with a dot or a space fails that result with the reason
-(REQ-BATCH-007), since it depends on the source's name.
+(REQ-BATCH-007), since it depends on the source's name. 250 bytes leave room
+for the `.part` of the temporary file (REQ-BATCH-005) within the 255 that
+file systems accept. _(Owner decision, 2026-12-18.)_
 
 **Acceptance criteria**
 

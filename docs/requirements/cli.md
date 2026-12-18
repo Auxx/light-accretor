@@ -269,9 +269,13 @@ of REQ-BATCH-005, and the summary of REQ-BATCH-007.
 
 When results already exist and `--existing` isn't given, it lists them and
 exits with 1 without writing anything; that is the **Cancel** answer.
-Ctrl+C cancels the run as REQ-BATCH-006 says. The exit code is 0 when every
-result was written or skipped, 1 when the checks stopped the run or any
-result failed or wasn't run. _(My call.)_
+Ctrl+C cancels the run as REQ-BATCH-006 says. A second Ctrl+C stops the CLI
+at once, with exit code 130 and no summary; the result being written may
+leave its `.part` file, as a crash does (REQ-BATCH-005). _(Owner decision,
+2026-12-18.)_ The exit code is 0 when every result was written or skipped, 1
+when the checks stopped the run or any result failed or wasn't run. A path
+that can't be added is reported but doesn't change the exit code. _(My call;
+the owner confirmed the exit code on 2026-12-18.)_
 
 **Acceptance criteria**
 

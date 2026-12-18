@@ -342,11 +342,17 @@ fn run_profile_on_batch(
         Some(f) => f,
         None => Store::default_folder()?,
     };
-    let (store, _unreadable) = Store::open(&folder);
-    let profile = store
-        .get(name)
-        .ok_or_else(|| anyhow::anyhow!("no profile named {name:?}"))?;
-    let (batch, mut ok) = add_to_batch(paths);
+    let (store, unreadable) = Store::open(&folder);
+    let Some(profile) = store.get(name) else {
+        // The profile may be in one of the files that can't be read.
+        for u in &unreadable {
+            eprintln!("unreadable: {}: {}", u.path.display(), u.reason);
+        }
+        anyhow::bail!("no profile named {name:?}");
+    };
+    // A rejected path is reported, but doesn't change the exit code: that
+    // counts the checks and the results only (REQ-CLI-007).
+    let (batch, _) = add_to_batch(paths);
 
     let plan = match check_batch(&batch, profile) {
         Ok(plan) => plan,
@@ -390,11 +396,16 @@ fn run_profile_on_batch(
         None => Existing::Overwrite,
     };
 
-    // Ctrl+C cancels the run (REQ-BATCH-006); without a handler it just
+    // Ctrl+C cancels the run (REQ-BATCH-006); a second one stops the CLI at
+    // once, with exit code 130 (REQ-CLI-007). Without a handler the run just
     // can't be cancelled.
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancel);
-    let _ = ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst));
+    let _ = ctrlc::set_handler(move || {
+        if flag.swap(true, Ordering::SeqCst) {
+            std::process::exit(130);
+        }
+    });
 
     let outputs = profile.outputs()?;
     let summary = run_batch(&plan, &outputs, existing, &cancel, &mut |p| {
@@ -421,8 +432,7 @@ fn run_profile_on_batch(
     for (source, output, e) in &summary.failed {
         println!("{} ({output}): {e}", source.display());
     }
-    ok &= summary.failed.is_empty() && summary.not_run == 0;
-    Ok(ok)
+    Ok(summary.failed.is_empty() && summary.not_run == 0)
 }
 
 // ---------------------------------------------------------------- profile

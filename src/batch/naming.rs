@@ -8,8 +8,9 @@ use crate::settings::{self, Output};
 use crate::sizing;
 use crate::{Error, Result};
 
-/// The longest file name, in bytes, that file systems accept (REQ-BATCH-002).
-const MAX_NAME_BYTES: usize = 255;
+/// The longest result's file name, in bytes (REQ-BATCH-002): the 255 that file
+/// systems accept, less the `.part` of the temporary file (REQ-BATCH-005).
+const MAX_NAME_BYTES: usize = 255 - ".part".len();
 
 /// The result's file name, with its extension, for a source image of upright
 /// size `size` (REQ-BATCH-002). `{width}` and `{height}` are the result's
@@ -154,17 +155,17 @@ mod tests {
     }
 
     #[test]
-    fn ac_batch_002_name_over_255_bytes_is_an_error() {
+    fn ac_batch_002_name_over_250_bytes_is_an_error() {
         let o = with_pattern("{name}");
-        // 251 + ".avif" is 256 bytes.
-        let long = format!("{}.png", "a".repeat(251));
+        // 246 + ".avif" is 251 bytes: with ".part", 256.
+        let long = format!("{}.png", "a".repeat(246));
         let e = file_name(Path::new(&long), (100, 100), &o).unwrap_err();
         assert!(matches!(e, Error::Name(_)), "{e}");
-        // 250 + ".avif" is exactly 255 bytes.
-        let ok = format!("{}.png", "a".repeat(250));
+        // 245 + ".avif" is exactly 250 bytes: with ".part", 255.
+        let ok = format!("{}.png", "a".repeat(245));
         assert_eq!(
             file_name(Path::new(&ok), (100, 100), &o).unwrap().len(),
-            255
+            250
         );
     }
 

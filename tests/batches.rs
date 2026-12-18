@@ -294,6 +294,65 @@ fn ac_batch_004_4_a_result_may_not_overwrite_a_source_image() {
 }
 
 #[test]
+fn ac_batch_004_4_a_folder_through_a_missing_folder_and_back_is_the_sources_own() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["fh.png"]);
+    // `new` doesn't exist: `new/..` is the source image's folder all the same.
+    let p = profile(&[("same", "png", "{name}", "new/..")]);
+    let problems = check(&batch, &p).unwrap_err();
+    assert!(
+        matches!(problems.as_slice(), [Problem::OverwritesSource(_)]),
+        "{problems:?}"
+    );
+    assert_eq!(entries(dir.path()), ["fh.png"]);
+}
+
+#[test]
+fn ac_batch_004_2_paths_through_a_missing_folder_and_back_collide() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["fh.png"]);
+    let p = profile(&[
+        ("one", "png", "{name}", "out"),
+        ("two", "png", "{name}", "out/new/.."),
+    ]);
+    let problems = check(&batch, &p).unwrap_err();
+    assert!(
+        matches!(problems.as_slice(), [Problem::Collision { by, .. }] if by.len() == 2),
+        "{problems:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ac_batch_004_4_a_source_image_reached_through_a_symlink_is_not_overwritten() {
+    init();
+    let dir = temp();
+    for folder in ["a", "b", "c"] {
+        std::fs::create_dir(dir.path().join(folder)).unwrap();
+    }
+    let real = dir.path().join("b").join("real.png");
+    std::fs::copy(sample("fh.png"), &real).unwrap();
+    let link = dir.path().join("a").join("link.png");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let other = dir.path().join("c").join("real.png");
+    std::fs::copy(sample("fh.png"), &other).unwrap();
+    let mut batch = Batch::new();
+    assert_eq!(batch.add(&link).added, 1);
+    assert_eq!(batch.add(&other).added, 1);
+
+    // `c/real.png`'s result goes to `b/real.png`: the file `a/link.png` is.
+    let folder = dir.path().join("b");
+    let p = profile(&[("same", "png", "{name}", folder.to_str().unwrap())]);
+    let problems = check(&batch, &p).unwrap_err();
+    assert!(
+        matches!(problems.as_slice(), [Problem::OverwritesSource(path)] if *path == real),
+        "{problems:?}"
+    );
+}
+
+#[test]
 fn ac_batch_004_5_an_existing_result_is_reported_and_named() {
     init();
     let dir = temp();
@@ -639,6 +698,50 @@ fn ac_batch_007_3_skip_keeps_an_existing_result_and_overwrite_replaces_it() {
     assert_eq!(summary.written, 4, "{:?}", summary.failed);
     assert_eq!(summary.skipped, 0);
     assert_ne!(std::fs::read(&existing).unwrap(), b"an earlier result");
+}
+
+#[test]
+fn ac_batch_004_skip_looks_at_each_result_when_its_turn_comes() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["android2.jpg", "fh.png"]);
+    let p = thumb_and_full();
+    let gone = dir.path().join("android2-full.jpg");
+    std::fs::write(&gone, "an earlier result").unwrap();
+    let run_plan = plan(check(&batch, &p));
+    assert_eq!(run_plan.existing, std::slice::from_ref(&gone));
+
+    // After the check, one existing result goes and another one comes.
+    std::fs::remove_file(&gone).unwrap();
+    let came = dir.path().join("fh-full.jpg");
+    std::fs::write(&came, "a result made since").unwrap();
+
+    let (summary, _) = run_all(&run_plan, &p, Existing::Skip);
+    assert_eq!(summary.written, 3, "{:?}", summary.failed);
+    assert_eq!(summary.skipped, 1);
+    assert!(gone.is_file(), "the result that went is written");
+    assert_eq!(std::fs::read(&came).unwrap(), b"a result made since");
+}
+
+#[test]
+fn ac_batch_007_1_a_source_image_gone_after_the_check_fails_with_one_reason() {
+    init();
+    let dir = temp();
+    let batch = batch_of(dir.path(), &["android2.jpg", "fh.png"]);
+    let p = profile(&[("thumb", "png", "", ""), ("full", "jpeg", "", "")]);
+    let run_plan = plan(check(&batch, &p));
+    std::fs::remove_file(dir.path().join("fh.png")).unwrap();
+    let (summary, _) = run_all(&run_plan, &p, Existing::Overwrite);
+    assert_eq!(summary.written, 2);
+    assert_eq!(summary.failed.len(), 2, "{:?}", summary.failed);
+    // Both results give the same reason: the file is gone.
+    for (_, _, e) in &summary.failed {
+        assert!(matches!(e, Error::Io { .. }), "{:?}", summary.failed);
+    }
+    assert_eq!(
+        summary.failed[0].2.to_string(),
+        summary.failed[1].2.to_string()
+    );
 }
 
 #[test]

@@ -1510,3 +1510,142 @@ fn ac_cli_007_3_a_collision_stops_the_run_and_writes_nothing() {
     assert_eq!(files(dir.path()), before);
     assert!(!dir.path().join("out").exists());
 }
+
+#[test]
+fn ac_cli_007_a_rejected_path_does_not_change_the_exit_code() {
+    let dir = run_setup(THUMB_AND_FULL);
+    let text_file = dir.path().join("notes.jpg");
+    std::fs::write(&text_file, "this is not an image\n").unwrap();
+    let run = run_cli(dir.path(), &[text_file.to_str().unwrap()]);
+    let err = text(&run.stderr);
+    // The rejected path is reported, but REQ-CLI-007's exit code counts
+    // only the checks and the results.
+    assert!(err.contains("notes.jpg"), "{err}");
+    assert!(
+        summary_line(&text(&run.stdout)).starts_with("4 written, 0 skipped, 0 failed, 0 not run"),
+        "{}",
+        text(&run.stdout)
+    );
+    assert_eq!(run.status.code(), Some(0), "{err}");
+}
+
+#[test]
+fn ac_cli_007_an_unreadable_profile_is_reported_with_its_reason() {
+    let dir = run_setup(THUMB_AND_FULL);
+    let profiles = dir.path().join("profiles");
+    std::fs::write(profiles.join("Broken.toml"), "[[output]\nname = \n").unwrap();
+    let fh = dir.path().join("fh.png");
+    let run = cli(&[
+        "run",
+        "--profile",
+        "Broken",
+        fh.to_str().unwrap(),
+        "--profiles",
+        profiles.to_str().unwrap(),
+    ]);
+    assert_eq!(run.status.code(), Some(1));
+    let err = text(&run.stderr);
+    assert!(err.contains("Broken.toml"), "{err}");
+}
+
+/// Starts `run` on 40 copies of `fh.png` with an AVIF output and returns the
+/// child, a channel of its stdout lines and the folder.
+#[cfg(unix)]
+fn run_many() -> (
+    std::process::Child,
+    std::sync::mpsc::Receiver<String>,
+    tempfile::TempDir,
+) {
+    use std::io::BufRead;
+    let dir = run_setup("[[output]]\nname = \"thumb\"\nformat = \"avif\"\nfolder = \"out\"\n");
+    let src = dir.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    for i in 0..40 {
+        std::fs::copy(
+            dir.path().join("fh.png"),
+            src.join(format!("img{i:02}.png")),
+        )
+        .unwrap();
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_light-accretor-cli"))
+        .args(["run", "--profile", "Web"])
+        .arg(&src)
+        .arg("--profiles")
+        .arg(dir.path().join("profiles"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the CLI runs");
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(|l| l.ok())
+        {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    (child, rx, dir)
+}
+
+/// Waits for the line of the second result, so that the run is under way.
+#[cfg(unix)]
+fn wait_for_second_result(rx: &std::sync::mpsc::Receiver<String>) -> Vec<String> {
+    let mut seen = Vec::new();
+    loop {
+        let line = rx
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("the run reports its results");
+        let second = line.starts_with("[2/");
+        seen.push(line);
+        if second {
+            return seen;
+        }
+    }
+}
+
+#[cfg(unix)]
+fn interrupt(child: &std::process::Child) {
+    let status = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn ac_cli_007_ctrl_c_cancels_the_run_with_a_summary() {
+    let (mut child, rx, dir) = run_many();
+    let mut lines = wait_for_second_result(&rx);
+    interrupt(&child);
+    let status = child.wait().unwrap();
+    lines.extend(rx.iter());
+    let out = lines.join("\n");
+    assert_eq!(status.code(), Some(1), "{out}");
+    let summary = summary_line(&out);
+    assert!(!summary.ends_with(" 0 not run"), "{summary}");
+    assert!(
+        files(&dir.path().join("src").join("out"))
+            .iter()
+            .all(|n| !n.ends_with(".part")),
+        "a .part file is left"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ac_cli_007_a_second_ctrl_c_stops_at_once() {
+    let (mut child, rx, _dir) = run_many();
+    let mut lines = wait_for_second_result(&rx);
+    interrupt(&child);
+    interrupt(&child);
+    let status = child.wait().unwrap();
+    lines.extend(rx.iter());
+    let out = lines.join("\n");
+    assert_eq!(status.code(), Some(130), "{out}");
+    assert!(!out.contains(" written, "), "{out}");
+}
