@@ -309,3 +309,11 @@ Filled in during the prototype.
 - **Wrap-up written:** the report, D-4, the brief's §3 Windows, the MVP's
   risk and status. The plan's status goes to **Done** with the pull
   request's number.
+
+### Outside the plan, 2026-12-18
+
+- CI on Linux failed on `ac_cli_007_a_second_ctrl_c_stops_at_once`, as it
+  had once on `master` (09:39): its two `kill -INT` were sent back to back,
+  and Linux merged them into one SIGINT, which only cancels (exit 1, not
+  130). The test now waits 200 ms between them. Fixed in this pull request
+  at the owner's request; the CLI was right.
