@@ -137,7 +137,8 @@ Settled by the [Windows preview prototype](prototype/preview-windows-report.md)
 - **The SDR white level** comes from `DisplayConfigGetDeviceInfo`
   (`DISPLAYCONFIG_SDR_WHITE_LEVEL`), **the peak and HDR on or off** from
   `IDXGIOutput6::GetDesc1`. Changes arrive as WinRT
-  `AdvancedColorInfoChanged` and `WM_DISPLAYCHANGE` (HDR on or off) and
+  `AdvancedColorInfoChanged` (HDR on or off, and the only signal of the
+  SDR brightness slider), `WM_DISPLAYCHANGE` (HDR on or off) and
   `WM_WINDOWPOSCHANGED` (another display).
 - The "airspace" problem from Kinoteka applies: Qt content can't be drawn
   over a native child surface, so popups that overlap the preview must be

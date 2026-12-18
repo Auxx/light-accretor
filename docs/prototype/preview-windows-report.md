@@ -64,9 +64,11 @@ How the preview learns of a change:
 | --- | --- |
 | HDR on or off | 2–3 WinRT `AdvancedColorInfoChanged` and 1–2 `WM_DISPLAYCHANGE`. The first WinRT event still carries the old peak. |
 | Moved to another display | `WM_WINDOWPOSCHANGED`, with a different `MonitorFromWindow` |
-| SDR brightness slider | The owner saw the preview follow the slider; which event carried it wasn't logged. |
+| SDR brightness slider | 2 WinRT `AdvancedColorInfoChanged` per step, already carrying the new SDR white level (204 → 212 → 316 nits); no Win32 message |
 
 - Neither `WM_SETTINGCHANGE` nor `WM_DPICHANGED` arrived for these changes.
+- So the WinRT event is needed: without it, only a poll would notice the
+  slider.
 - Both kinds of messages go to Qt's top-level window, not to the child
   windows. The prototype subclasses Qt's window (`SetWindowSubclass`) to
   receive them.
@@ -210,10 +212,10 @@ The owner made the checks under the plan's **Checked another way**, on
 
 W8 was measured on S13 by the orchestrator.
 
-**Still open:**
+The owner's log of a slider move (2026-12-18) shows which event carries
+it (W3) and that both surfaces redraw in the same second.
 
-- Which event carries a move of the SDR brightness slider. The redraw
-  worked, but the log wasn't kept. The Linux prototype or REQ-PREV can
-  settle it by reading the log once.
-- Whether dragging the slider queues up renditions of gain map JPEGs. They
-  aren't coalesced in the spike.
+**Still open:** whether dragging the slider queues up renditions of gain
+map JPEGs. Each slider step changes the headroom, and the spike doesn't
+coalesce the renditions. The logged move had no gain map JPEG open.
+REQ-PREV should ask for the latest headroom only to be rendered.

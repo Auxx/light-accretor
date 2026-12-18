@@ -243,8 +243,8 @@ the Linux prototype adds its own decisions here.
   `DispatcherQueue` on the GUI thread), `WM_DISPLAYCHANGE` and a change of
   monitor on `WM_WINDOWPOSCHANGED`, received by subclassing the top-level
   window; the values are read again 200 ms after the last event. _(My
-  call.)_ Which event carries the SDR brightness slider is still to be
-  logged; until then a poll once a second stays as a fallback.
+  call.)_ The SDR brightness slider sends only the WinRT event, so it is
+  required, not optional. (Windows prototype, owner's log, 2026-12-18.)
 - **D-4.5** **Gain map JPEGs are shown at the display's headroom** (peak /
   SDR white level), source images and results alike, with the core's
   `gainmap::weight` and `gainmap::apply` (D-2.7), rendered again when the

@@ -298,9 +298,12 @@ Filled in during the prototype.
   result 2.0 s, fits 217 and 168 ms); about 0.35 s after a resize; peak
   working set about 2.1 GB, 565 MB once shown. Measured by the
   orchestrator. _(My call:_ the owner left W8 to the orchestrator.)
-- **Still open** (in the report): which event carries the SDR brightness
-  slider (the redraw worked, the log wasn't kept), and whether dragging it
-  queues up gain map renditions.
+- **The SDR brightness slider** (the owner's log): 2 WinRT
+  `AdvancedColorInfoChanged` per step, with the new SDR white level
+  already in them, and no Win32 message; both surfaces redrew in the same
+  second.
+- **Still open** (in the report): whether dragging the slider queues up
+  gain map renditions (not coalesced in the spike).
 - **Wrap-up written:** the report, D-4, the brief's §3 Windows, the MVP's
   risk and status. The plan's status goes to **Done** with the pull
   request's number.
