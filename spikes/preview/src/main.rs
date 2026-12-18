@@ -1,10 +1,13 @@
 //! Preview prototype: a window with a source image and its result side by
-//! side. Task 1: the window, the images, the areas' sizes.
+//! side. Task 1: the window, the images, the areas' sizes. Task 2: the native
+//! surfaces that show the images (Windows: `windows::surface`).
 //!
 //! preview [<file>] [--profile <name>] [--output <name>] [--store <folder>] [--quit-after <seconds>]
 
 mod bridge;
 mod images;
+#[cfg(windows)]
+mod windows;
 
 use std::path::PathBuf;
 use std::sync::OnceLock;

@@ -14,6 +14,13 @@ pub mod qobject {
         type QQmlApplicationEngine = cxx_qt_lib::QQmlApplicationEngine;
 
         include!("helpers.h");
+        type QQuickItem;
+        /// The native window ID of `item`'s top-level window, or 0.
+        ///
+        /// # Safety
+        ///
+        /// `item` must be null or point to a live `QQuickItem`.
+        unsafe fn preview_window_id(item: *mut QQuickItem) -> u64;
         /// Selects the Qt Quick Controls style; call before loading QML.
         fn preview_set_quick_style(name: &QString);
         /// True if `engine` has created a root object: its last load worked.
@@ -59,6 +66,20 @@ pub mod qobject {
         /// result's.
         #[qinvokable]
         fn set_area_size(self: Pin<&mut Preview>, area: i32, width: i32, height: i32);
+
+        /// Creates the native surfaces of the areas in `item`'s window
+        /// (Task 2; Windows only for now).
+        #[qinvokable]
+        unsafe fn attach_surfaces(self: Pin<&mut Preview>, item: *mut QQuickItem);
+
+        /// An area's place in device pixels, relative to the window.
+        #[qinvokable]
+        fn set_area_geometry(self: Pin<&mut Preview>, area: i32, x: i32, y: i32, width: i32, height: i32);
+
+        /// Releases the native surfaces while the window still exists; call
+        /// from `onClosing`.
+        #[qinvokable]
+        fn shutdown(self: Pin<&mut Preview>);
     }
 
     impl cxx_qt::Threading for Preview {}
@@ -86,6 +107,8 @@ pub struct PreviewRust {
     worker: Option<Worker>,
     store_folder: PathBuf,
     profile_list: Vec<ProfileInfo>,
+    #[cfg(windows)]
+    surfaces: Option<crate::windows::surface::Surfaces>,
 }
 
 impl Default for PreviewRust {
@@ -104,6 +127,8 @@ impl Default for PreviewRust {
             worker: None,
             store_folder: PathBuf::new(),
             profile_list: Vec::new(),
+            #[cfg(windows)]
+            surfaces: None,
         }
     }
 }
@@ -214,6 +239,58 @@ impl qobject::Preview {
         }
     }
 
+    #[allow(unused_mut, unused_variables)]
+    unsafe fn attach_surfaces(mut self: Pin<&mut Self>, item: *mut qobject::QQuickItem) {
+        #[cfg(windows)]
+        {
+            if self.surfaces.is_some() {
+                return;
+            }
+            // SAFETY: QML passes a live item.
+            let parent = unsafe { qobject::preview_window_id(item) };
+            if parent == 0 {
+                log::error!("surface: the item has no window");
+                return;
+            }
+            match crate::windows::surface::Surfaces::new(parent, &["source", "result"]) {
+                Ok(s) => {
+                    self.as_mut().rust_mut().surfaces = Some(s);
+                    for area in [images::SOURCE_AREA, images::RESULT_AREA] {
+                        self.as_mut().refresh(area);
+                    }
+                }
+                Err(e) => log::error!("surface: {e:#}"),
+            }
+        }
+    }
+
+    #[allow(unused_mut, unused_variables)]
+    fn set_area_geometry(mut self: Pin<&mut Self>, area: i32, x: i32, y: i32, width: i32, height: i32) {
+        #[cfg(windows)]
+        if let Some(s) = self.as_mut().rust_mut().surfaces.as_mut()
+            && (0..2).contains(&area)
+        {
+            s.set_area(area as usize, (x, y, width.max(1), height.max(1)));
+        }
+    }
+
+    #[allow(unused_mut)]
+    fn shutdown(mut self: Pin<&mut Self>) {
+        #[cfg(windows)]
+        if let Some(mut s) = self.as_mut().rust_mut().surfaces.take() {
+            s.shutdown();
+        }
+    }
+
+    /// Shows the latest image of `area` on its surface.
+    #[allow(unused_mut, unused_variables)]
+    fn refresh(mut self: Pin<&mut Self>, area: usize) {
+        #[cfg(windows)]
+        if let Some(s) = self.as_mut().rust_mut().surfaces.as_mut() {
+            s.show(area, images::latest(area));
+        }
+    }
+
     /// Selects a profile's output and has the result made.
     fn choose(mut self: Pin<&mut Self>, profile: i32, output: i32) {
         let Some(info) = self.profile_list.get(profile.max(0) as usize).cloned() else {
@@ -236,9 +313,17 @@ impl qobject::Preview {
                 self.as_mut().set_status(qstring(&text));
                 self.as_mut().set_is_error(error);
             }
-            Event::Source(d) => self.as_mut().set_source_info(describe(d)),
-            Event::Result(d) => self.as_mut().set_result_info(describe(d)),
-            Event::Image(_) => {
+            // A new source image or result clears the area's image (`latest`).
+            Event::Source(d) => {
+                self.as_mut().set_source_info(describe(d));
+                self.as_mut().refresh(images::SOURCE_AREA);
+            }
+            Event::Result(d) => {
+                self.as_mut().set_result_info(describe(d));
+                self.as_mut().refresh(images::RESULT_AREA);
+            }
+            Event::Image(area) => {
+                self.as_mut().refresh(area);
                 let n = *self.images_changed() + 1;
                 self.as_mut().set_images_changed(n);
             }

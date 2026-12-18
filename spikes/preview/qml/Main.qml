@@ -19,7 +19,18 @@ ApplicationWindow {
         id: preview
     }
 
-    Component.onCompleted: preview.start()
+    // Raised once the native surfaces exist, so the areas report their place.
+    signal surfacesAttached()
+
+    Component.onCompleted: {
+        preview.attachSurfaces(contentItem)
+        surfacesAttached()
+        preview.start()
+    }
+
+    // The native surfaces go while their parent window still exists
+    // (Kinoteka, problem 5).
+    onClosing: preview.shutdown()
 
     FileDialog {
         id: fileDialog
@@ -101,15 +112,54 @@ ApplicationWindow {
             Layout.fillHeight: true
 
             // The size the preview draws at: device pixels of the screen the
-            // window is on.
+            // window is on. The native surface (Task 2) also needs the place,
+            // relative to the window, so any move of the item or an ancestor
+            // reports again.
             function report() {
                 const dpr = Screen.devicePixelRatio
-                preview.setAreaSize(area.index, Math.round(width * dpr), Math.round(height * dpr))
+                const w = Math.round(width * dpr)
+                const h = Math.round(height * dpr)
+                preview.setAreaSize(area.index, w, h)
+                const p = surface.mapToItem(null, 0, 0)
+                preview.setAreaGeometry(area.index, Math.round(p.x * dpr), Math.round(p.y * dpr), w, h)
             }
+            onXChanged: report()
+            onYChanged: report()
             onWidthChanged: report()
             onHeightChanged: report()
             Screen.onDevicePixelRatioChanged: report()
             Component.onCompleted: report()
+            Connections {
+                target: area
+                function onXChanged() { surface.report() }
+                function onYChanged() { surface.report() }
+            }
+            Connections {
+                target: mainWindow
+                function onWidthChanged() { surface.report() }
+                function onHeightChanged() { surface.report() }
+                function onSurfacesAttached() { surface.report() }
+            }
+
+            // W7: a menu over the native surface. The surface lets the mouse
+            // through, and the menu is its own window (Popup.Window), without
+            // transitions (Kinoteka, problem 1).
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: mouse => areaMenu.popup()
+            }
+            Menu {
+                id: areaMenu
+                objectName: "areaMenu" + area.index
+                popupType: Popup.Window
+                enter: null
+                exit: null
+                MenuItem { text: qsTr("Fit (dummy)") }
+                MenuItem { text: qsTr("Actual size (dummy)") }
+                MenuSeparator {}
+                MenuItem { text: qsTr("Copy (dummy)") }
+            }
 
             Rectangle {
                 anchors.fill: parent
