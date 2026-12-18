@@ -185,6 +185,8 @@ impl qobject::Preview {
         let names = string_list(self.profile_list.iter().map(|p| p.name.as_str()));
         self.as_mut().set_profiles(names);
         self.as_mut().rust_mut().worker = Some(worker);
+        // The surfaces (and so the display's headroom) exist before `start`.
+        self.as_mut().send_headroom();
 
         // `--profile` and `--output`, else the first of each.
         let profile = options
@@ -252,12 +254,19 @@ impl qobject::Preview {
                 log::error!("surface: the item has no window");
                 return;
             }
-            match crate::windows::surface::Surfaces::new(parent, &["source", "result"]) {
+            // W3: the watcher runs on the GUI thread; it hands each change
+            // to the QObject through the event queue.
+            let qt = self.qt_thread();
+            let notify: crate::windows::display::Notify = std::sync::Arc::new(move |why, reading| {
+                let _ = qt.queue(move |p| p.display_changed(&why, reading));
+            });
+            match crate::windows::surface::Surfaces::new(parent, &["source", "result"], notify) {
                 Ok(s) => {
                     self.as_mut().rust_mut().surfaces = Some(s);
                     for area in [images::SOURCE_AREA, images::RESULT_AREA] {
                         self.as_mut().refresh(area);
                     }
+                    self.as_mut().send_headroom();
                 }
                 Err(e) => log::error!("surface: {e:#}"),
             }
@@ -280,6 +289,26 @@ impl qobject::Preview {
         if let Some(mut s) = self.as_mut().rust_mut().surfaces.take() {
             s.shutdown();
         }
+    }
+
+    /// Tells the worker the display's headroom (W6), when both exist.
+    #[allow(unused_mut, unused_variables)]
+    fn send_headroom(mut self: Pin<&mut Self>) {
+        #[cfg(windows)]
+        if let (Some(w), Some(s)) = (&self.worker, &self.surfaces) {
+            w.headroom(s.display().headroom());
+        }
+    }
+
+    /// The display's values changed (W3): draws the images again with the new
+    /// SDR white level and renders gain map JPEGs again at the new headroom.
+    #[cfg(windows)]
+    fn display_changed(mut self: Pin<&mut Self>, why: &str, reading: crate::windows::display::Reading) {
+        log::info!("display changed (found by {why}): {}", reading.sources);
+        if let Some(s) = self.as_mut().rust_mut().surfaces.as_mut() {
+            s.set_display(reading.values);
+        }
+        self.as_mut().send_headroom();
     }
 
     /// Shows the latest image of `area` on its surface.

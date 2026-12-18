@@ -3,7 +3,8 @@
 //! Each area gets a plain Win32 child window of the Qt top-level window, with
 //! its own flip-model DXGI swapchain: `R16G16B16A16_FLOAT` in scRGB
 //! (`DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709`), so 1.0 is 80 nits and values
-//! above 1.0 are HDR. SDR white is fixed at 80 nits for now (Task 3 scales it).
+//! above 1.0 are HDR. The images are scaled by the display's SDR white level
+//! (`crate::brightness`, W4) when they are drawn.
 //!
 //! The child window covers the image only, not the whole area (my call): the
 //! swapchain's buffers are the image's size, and the window is placed centred
@@ -41,6 +42,8 @@ use anyhow::{Context, Result, anyhow};
 use half::f16;
 use half::slice::HalfFloatSliceExt;
 
+use super::display::{self, Notify, Watcher};
+use crate::brightness::{self, DisplayValues};
 use crate::images::PreviewImage;
 
 const CLASS: PCWSTR = w!("LightAccretorPreviewSurface");
@@ -68,6 +71,10 @@ pub struct Surfaces {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     factory: IDXGIFactory2,
+    // The watcher goes before the windows (fields drop in order).
+    watcher: Option<Watcher>,
+    /// What the display the window is on shows (W3): scales the images.
+    display: DisplayValues,
     areas: Vec<Surface>,
 }
 
@@ -89,8 +96,27 @@ struct Surface {
 impl Surfaces {
     /// Creates the device and one hidden child window per area under the
     /// top-level window `parent`.
-    pub fn new(parent: u64, names: &[&'static str]) -> Result<Surfaces> {
+    pub fn new(parent: u64, names: &[&'static str], notify: Notify) -> Result<Surfaces> {
         let (device, context) = create_device()?;
+        // W3: the display values of the window's monitor, and the watcher.
+        let top = HWND(parent as *mut _);
+        let (display, watcher) = match display::read(top) {
+            Ok(reading) => {
+                log::info!("display: {}", reading.sources);
+                let watcher = match Watcher::start(top, &reading, notify) {
+                    Ok(w) => Some(w),
+                    Err(e) => {
+                        log::error!("display: no watcher: {e:#}");
+                        None
+                    }
+                };
+                (reading.values, watcher)
+            }
+            Err(e) => {
+                log::error!("display: {e:#}; assuming an SDR display");
+                (DisplayValues::SDR, None)
+            }
+        };
         // SAFETY: COM calls on live interfaces.
         let factory: IDXGIFactory2 = unsafe {
             let adapter: IDXGIAdapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
@@ -117,8 +143,31 @@ impl Surfaces {
             device,
             context,
             factory,
+            watcher,
+            display,
             areas,
         })
+    }
+
+    /// The display values now in use.
+    pub fn display(&self) -> DisplayValues {
+        self.display
+    }
+
+    /// The display's values changed (W3, W4): draws the current images again
+    /// with the new scale. No refit is needed for a new SDR white level.
+    pub fn set_display(&mut self, display: DisplayValues) {
+        self.display = display;
+        for s in &mut self.areas {
+            let Some(image) = s.image.clone() else {
+                continue;
+            };
+            if let Err(e) = s.present(&self.device, &self.context, &self.factory, &image, &self.display) {
+                log::error!("surface {}: {e:#}", s.name);
+            } else {
+                log::info!("surface {}: redrawn at scRGB scale {:.3}", s.name, self.display.scrgb_scale());
+            }
+        }
     }
 
     /// The area `index` moved or changed size (device pixels, relative to the
@@ -157,7 +206,7 @@ impl Surfaces {
             s.placed = None;
             return;
         };
-        if let Err(e) = s.present(&self.device, &self.context, &self.factory, &image) {
+        if let Err(e) = s.present(&self.device, &self.context, &self.factory, &image, &self.display) {
             log::error!("surface {}: {e:#}", s.name);
             return;
         }
@@ -168,6 +217,7 @@ impl Surfaces {
     /// Releases the swapchains, then destroys the windows. Runs before Qt
     /// destroys the top-level window (Kinoteka, problem 5).
     pub fn shutdown(&mut self) {
+        self.watcher = None;
         for s in self.areas.drain(..) {
             drop(s);
         }
@@ -192,6 +242,7 @@ impl Surface {
         context: &ID3D11DeviceContext,
         factory: &IDXGIFactory2,
         image: &PreviewImage,
+        display: &DisplayValues,
     ) -> Result<()> {
         let size = (image.width, image.height);
         // SAFETY: COM calls on live interfaces; the upload reads `pixels`,
@@ -222,8 +273,11 @@ impl Surface {
             if image.pixels.len() < n {
                 return Err(anyhow!("the image has {} values, not {n}", image.pixels.len()));
             }
+            // W4: working values × SDR white / 80 nits, then to half floats.
+            let mut scaled = Vec::new();
+            brightness::to_display(&image.pixels[..n], display, &mut scaled);
             let mut halves = vec![f16::ZERO; n];
-            halves.convert_from_f32_slice(&image.pixels[..n]);
+            halves.convert_from_f32_slice(&scaled);
             let back: ID3D11Texture2D = sc.GetBuffer(0).context("GetBuffer")?;
             context.UpdateSubresource(&back, 0, None, halves.as_ptr().cast(), image.width * 8, 0);
             drop(back);

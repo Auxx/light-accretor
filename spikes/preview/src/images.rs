@@ -12,11 +12,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
+use light_accretor::colour::icc::Standard;
+use light_accretor::colour::{self, BT709};
+use light_accretor::hdr::gainmap::{self, GainMapMeta};
 use light_accretor::process::{process_output, result_name};
 use light_accretor::profile::store::Store;
 use light_accretor::sizing;
-use light_accretor::source::{Source, Working};
+use light_accretor::source::{self, Kept, Source, Working};
 use light_accretor::vips;
+use rs_vips::enums::{BandFormat, Interpretation};
 
 /// How long the size of an area must stay the same before the image is
 /// resized to it (the layout has settled).
@@ -64,6 +68,8 @@ pub struct Description {
     pub transfer: String,
     pub primaries: String,
     pub bits: u32,
+    /// For a gain map JPEG: the headroom and weight it is shown at (W6).
+    pub shown: Option<String>,
 }
 
 impl Description {
@@ -88,17 +94,19 @@ impl Description {
             transfer: e.transfer.to_string(),
             primaries: e.primaries.to_string(),
             bits: e.bits,
+            shown: None,
         }
     }
 
     /// The text under an area.
     pub fn text(&self) -> String {
         format!(
-            "{}, {}×{}, {} bit\n{}: transfer function {}, colour primaries {}",
+            "{}, {}×{}, {} bit{}\n{}: transfer function {}, colour primaries {}",
             self.format,
             self.width,
             self.height,
             self.bits,
+            self.shown.as_ref().map(|s| format!(", {s}")).unwrap_or_default(),
             if self.hdr { "HDR" } else { "SDR" },
             self.transfer,
             self.primaries
@@ -137,6 +145,64 @@ pub fn fit(working: &Working, area_w: u32, area_h: u32) -> Result<PreviewImage> 
         height,
         pixels,
     })
+}
+
+// ---------------------------------------------------------------- gain maps
+
+/// Pixels multiplied by a 3×3 matrix (the core's `convert_pixels` is private).
+fn convert_pixels(pixels: &[f32], m: &colour::Mat) -> Vec<f32> {
+    let mut out = vec![0f32; pixels.len()];
+    source::parallel_pixels(pixels, &mut out, |i, o| {
+        let v = colour::mul(m, [i[0] as f64, i[1] as f64, i[2] as f64]);
+        o.copy_from_slice(&[v[0] as f32, v[1] as f32, v[2] as f32]);
+    });
+    out
+}
+
+/// W6: the rendition of a gain map JPEG at a display headroom: the steps of
+/// the core's `gainmap::rendition`, with the weight for `headroom` instead of
+/// the full boost (D-2.7). Returns the working image (1.0 = SDR white,
+/// upright) and the weight used.
+pub fn rendition_at(source: &Source, headroom: f64) -> Result<(Working, f64)> {
+    let image = &source.image;
+    let meta = GainMapMeta::read(image)?;
+    let weight = gainmap::weight(&meta, headroom);
+    let gain_map = image.get_gainmap().ok_or_else(|| anyhow!("the gain map JPEG has no gain map"))?;
+    let gain_map = if gain_map.get_format()? == BandFormat::Uchar {
+        gain_map.copy()?
+    } else {
+        gain_map.cast(BandFormat::Uchar)?
+    };
+    let (mw, mh, bands) = (
+        gain_map.get_width() as usize,
+        gain_map.get_height() as usize,
+        gain_map.get_bands() as usize,
+    );
+    let map = gain_map.write_to_memory();
+
+    // The base image, not rotated, in scRGB (BT.709).
+    let base = source::decode(&image.copy()?, &source.encoding)?;
+    let (w, h) = (base.width() as usize, base.height() as usize);
+    let pixels = vips::floats(&base.rgb)?;
+
+    // The gain applies in the base image's own primaries.
+    let primaries = match &source.encoding.kept {
+        Kept::Standard(s) => s.primaries(),
+        Kept::Profile(_) => Standard::Srgb.primaries(),
+    };
+    let (to, back) = (colour::convert(&BT709, &primaries), colour::convert(&primaries, &BT709));
+    let applied = gainmap::apply(&convert_pixels(&pixels, &to), w, h, &map, mw, mh, bands, &meta, weight);
+    let hdr = convert_pixels(&applied, &back);
+
+    let mut rgb = vips::from_floats(&hdr, w, h, 3, Interpretation::Scrgb)?;
+    rgb.set_int("orientation", source.orientation())?;
+    Ok((
+        Working {
+            rgb: vips::with_interpretation(&rgb.autorot()?, Interpretation::Scrgb)?,
+            alpha: None,
+        },
+        weight,
+    ))
 }
 
 // ---------------------------------------------------------------- profiles
@@ -193,6 +259,8 @@ enum Command {
     },
     /// The size of an area in device pixels.
     Area(usize, u32, u32),
+    /// The display's headroom (W6): gain map JPEGs are rendered again at it.
+    Headroom(f64),
 }
 
 pub struct Worker {
@@ -224,14 +292,30 @@ impl Worker {
     pub fn area(&self, area: usize, width: u32, height: u32) {
         let _ = self.tx.send(Command::Area(area, width, height));
     }
+
+    pub fn headroom(&self, headroom: f64) {
+        let _ = self.tx.send(Command::Headroom(headroom));
+    }
 }
 
 struct State<F: Fn(Event)> {
     emit: F,
+    /// The display's headroom; 1.0 until the program says (a gain map JPEG
+    /// then shows its base image).
+    headroom: f64,
+    /// The source and its base image's working image: what `process_output`
+    /// takes (it renders gain map JPEGs itself).
     source: Option<(Source, Working)>,
+    /// For a gain map JPEG source: the rendition at `headroom`, shown instead
+    /// of the base image.
+    source_view: Option<Working>,
+    source_description: Option<Description>,
     choice: Option<(PathBuf, String, usize)>,
-    // The result's Working reads the file lazily: it must go before its folder.
+    // The result's images read the file lazily: they must go before its folder.
     result: Option<Working>,
+    result_view: Option<Working>,
+    result_source: Option<Source>,
+    result_description: Option<Description>,
     result_dir: Option<tempfile::TempDir>,
     sizes: [Option<(u32, u32)>; 2],
     /// The areas whose image is out of date.
@@ -244,9 +328,15 @@ impl<F: Fn(Event)> State<F> {
     fn new(emit: F) -> Self {
         State {
             emit,
+            headroom: 1.0,
             source: None,
+            source_view: None,
+            source_description: None,
             choice: None,
             result: None,
+            result_view: None,
+            result_source: None,
+            result_description: None,
             result_dir: None,
             sizes: [None; 2],
             stale: [false; 2],
@@ -274,6 +364,13 @@ impl<F: Fn(Event)> State<F> {
                         self.stale[area] = true;
                         // Every size change moves the end of the wait.
                         self.deadline = Some(Instant::now() + DEBOUNCE);
+                    }
+                }
+                Some(Command::Headroom(h)) => {
+                    if (h - self.headroom).abs() > 1e-3 {
+                        log::info!("headroom {:.3}× → {h:.3}×", self.headroom);
+                        self.headroom = h;
+                        self.busy(|s| s.render_again());
                     }
                 }
                 Some(Command::Open(path)) => {
@@ -313,9 +410,10 @@ impl<F: Fn(Event)> State<F> {
     fn open(&mut self, path: &Path) -> Result<()> {
         let start = Instant::now();
         // The result and the source of an earlier file go first.
-        self.result = None;
-        self.result_dir = None;
+        self.clear_result();
         self.source = None;
+        self.source_view = None;
+        self.source_description = None;
         self.stale = [true; 2];
         for area in [SOURCE_AREA, RESULT_AREA] {
             set_latest(area, None);
@@ -326,13 +424,17 @@ impl<F: Fn(Event)> State<F> {
         let source = Source::open(path).with_context(|| format!("{}", path.display()))?;
         let t_open = start.elapsed();
         let working = source.decode()?;
-        let description = Description::of(&source);
+        let mut description = Description::of(&source);
         log::info!(
             "source: {} | open {:.0?}, decode (lazy) {:.0?}",
             description.text().replace('\n', " | "),
             t_open,
             start.elapsed() - t_open
         );
+        // W6: a gain map JPEG is shown at the display's headroom.
+        let view = self.gain_map_view("source", &source, &mut description);
+        self.source_view = view;
+        self.source_description = Some(description.clone());
         (self.emit)(Event::Source(Some(description)));
         self.source = Some((source, working));
         self.status(format!("Opened {}", path.display()));
@@ -341,8 +443,7 @@ impl<F: Fn(Event)> State<F> {
 
     /// Makes the result of the chosen output and reads it back.
     fn make_result(&mut self) -> Result<()> {
-        self.result = None;
-        self.result_dir = None;
+        self.clear_result();
         self.stale[RESULT_AREA] = true;
         set_latest(RESULT_AREA, None);
         (self.emit)(Event::Result(None));
@@ -363,7 +464,7 @@ impl<F: Fn(Event)> State<F> {
         let t_process = start.elapsed();
         let result = Source::open(&path)?;
         let result_working = result.decode()?;
-        let description = Description::of(&result);
+        let mut description = Description::of(&result);
         log::info!(
             "result {:?}/{:?}: {} | {} bytes | process {:.0?} (core's own timing {:.0?}), read back {:.0?}",
             profile.name,
@@ -374,10 +475,71 @@ impl<F: Fn(Event)> State<F> {
             processed.elapsed,
             start.elapsed() - t_process
         );
-        (self.emit)(Event::Result(Some(description)));
+        let view = self.gain_map_view("result", &result, &mut description);
+        (self.emit)(Event::Result(Some(description.clone())));
+        self.result_description = Some(description);
+        self.result_view = view;
         self.result = Some(result_working);
+        self.result_source = Some(result);
         self.result_dir = Some(dir);
         self.status(format!("Result {:?}: {}", output.name, path.display()));
+        Ok(())
+    }
+
+    /// Drops the result's images before its folder (they read the file lazily).
+    fn clear_result(&mut self) {
+        self.result = None;
+        self.result_view = None;
+        self.result_source = None;
+        self.result_description = None;
+        self.result_dir = None;
+    }
+
+    /// W6: for a gain map JPEG, its rendition at the display's headroom, timed
+    /// and logged with the weight; says so in `description`. `None` for any
+    /// other image, or when the rendition fails (the base image is shown).
+    fn gain_map_view(&self, name: &str, source: &Source, description: &mut Description) -> Option<Working> {
+        if !source.encoding.gain_map {
+            return None;
+        }
+        let start = Instant::now();
+        match rendition_at(source, self.headroom) {
+            Ok((working, weight)) => {
+                log::info!(
+                    "{name}: gain map JPEG shown at headroom {:.2}×, weight {weight:.3}; rendition {:.0?}",
+                    self.headroom,
+                    start.elapsed()
+                );
+                description.shown = Some(format!("shown at headroom {:.2}×, weight {weight:.2}", self.headroom));
+                Some(working)
+            }
+            Err(e) => {
+                log::error!("{name}: gain map rendition: {e:#}; showing the base image");
+                None
+            }
+        }
+    }
+
+    /// The headroom changed: renders the gain map JPEGs again and refits them.
+    fn render_again(&mut self) -> Result<()> {
+        if let Some((source, _)) = &self.source
+            && source.encoding.gain_map
+            && let Some(mut description) = self.source_description.clone()
+        {
+            self.source_view = self.gain_map_view("source", source, &mut description);
+            self.source_description = Some(description.clone());
+            self.stale[SOURCE_AREA] = true;
+            (self.emit)(Event::Source(Some(description)));
+        }
+        if let Some(source) = &self.result_source
+            && source.encoding.gain_map
+            && let Some(mut description) = self.result_description.clone()
+        {
+            self.result_view = self.gain_map_view("result", source, &mut description);
+            self.result_description = Some(description.clone());
+            self.stale[RESULT_AREA] = true;
+            (self.emit)(Event::Result(Some(description)));
+        }
         Ok(())
     }
 
@@ -392,9 +554,9 @@ impl<F: Fn(Event)> State<F> {
                 continue;
             }
             let working = if area == SOURCE_AREA {
-                self.source.as_ref().map(|(_, w)| w)
+                self.source_view.as_ref().or(self.source.as_ref().map(|(_, w)| w))
             } else {
-                self.result.as_ref()
+                self.result_view.as_ref().or(self.result.as_ref())
             };
             let Some(working) = working else {
                 // Nothing to show yet; the area waits for its image.

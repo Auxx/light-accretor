@@ -5,6 +5,7 @@
 //! preview [<file>] [--profile <name>] [--output <name>] [--store <folder>] [--quit-after <seconds>]
 
 mod bridge;
+mod brightness;
 mod images;
 #[cfg(windows)]
 mod windows;
