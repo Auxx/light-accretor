@@ -1,6 +1,6 @@
 # Preview prototype, Windows
 
-> Status: **In progress** (tasks 1 of 4)
+> Status: **In progress** (tasks 2 of 4)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Can start at once: it
 > needs only the core, which is merged.
 
@@ -181,3 +181,51 @@ Filled in during the prototype.
 - Not yet tried by a person: the Open… dialog and the profile and output
   lists.
 - **Next:** wave 2, Task 2 (the native surface), in a fresh session.
+
+### Wave 2 (Task 2), 2026-12-18: done
+
+- **W1:** a child HWND per area (`WS_CHILD | WS_CLIPSIBLINGS`,
+  `WM_NCHITTEST` → `HTTRANSPARENT` so the mouse goes to Qt) with its own
+  flip-model swapchain (`CreateSwapChainForHwnd`, `FLIP_DISCARD`, 2
+  buffers) works under Qt Quick; no DirectComposition visual was needed.
+  One D3D11 device for both. Code: `src/windows/surface.rs`.
+- **W2:** FP16 scRGB works. On the RTX 5080 with Windows HDR on:
+  `CheckColorSpaceSupport` scRGB 0x3, HDR10 0x0, sRGB 0x0;
+  `SetColorSpace1(G10_NONE_P709)` succeeds; `IDXGIOutput6::GetDesc1`
+  reports HDR10, 10 bit, 0.3–1400 nits. Not yet tried with HDR off (W5,
+  Task 4).
+- **Drawing:** f32 → f16 (`half`), `UpdateSubresource` straight into the
+  back buffer, `Present(1, 0)`; no shaders. The child window is the
+  image's size, centred in the area, not the whole area. During a live
+  resize the window is placed at the old image fitted into the new area
+  and DWM stretches the buffers (`DXGI_SCALING_STRETCH`); `ResizeBuffers`
+  runs only when the refitted image arrives. _(My call, by the
+  implementer.)_ A preview with zoom or pan would need a full-area
+  swapchain and a draw path. Alpha is ignored (`DXGI_ALPHA_MODE_IGNORE`).
+- **W7:** a right-click `Menu { popupType: Popup.Window }` with no
+  enter/exit transitions draws above the surface. At 150 % an 800×450
+  image covers 800 device pixels (1:1). `preview.shutdown()` from
+  `onClosing` releases the swapchains before their windows; nothing was
+  left running. The Profile and Output combo popups aren't `Popup.Window`
+  yet, so they hide under the surface when they overlap it.
+- **Scripted live resize** (`MoveWindow`, 30 steps over 1 s): the surfaces
+  followed, stretched, and refit 1:1 about 150 ms after the last step.
+  The result area moves twice per layout step (its x and width change in
+  separate notifications); if the owner sees jitter, coalesce `report()`
+  with `Qt.callLater`.
+- **Outside the plan's file list** (allowed for a prototype): `bridge.rs`
+  (`attachSurfaces`, `setAreaGeometry`, `shutdown`), `cpp/helpers.*`
+  (`preview_window_id`), `qml/Main.qml`, `Cargo.toml` (`windows` 0.62 and
+  `half` 2, Windows only).
+- **Spike formatting:** don't run `cargo fmt` on the whole crate (no
+  `rustfmt.toml`; it rewrites Task 1's files). Format a new file alone with
+  `--config max_width=120`.
+- **For Task 4, by hand:** drag-resize by corners and edges, fast and slow
+  (lag, tearing, a black frame, the jump at the refit); flicker while Qt
+  repaints (hover, combo popups, busy indicator); move between displays at
+  100 % and 150 %, HDR on and off (the log's `surface …: display …` line
+  should change and the image refit 1:1); switch HDR off and on while
+  running; minimise, restore, maximise; close while a result is being
+  made.
+- **Next:** wave 3, Task 3 (brightness and gain maps), then Task 4 with the
+  owner, in a fresh session.
