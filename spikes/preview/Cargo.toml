@@ -1,0 +1,31 @@
+[package]
+name = "preview"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Prototype: the preview (a source image and its result side by side) on Windows and Linux"
+
+# Not part of the product's workspace.
+[workspace]
+
+[dependencies]
+light-accretor = { path = "../.." }
+rs-vips = "=0.8.0"
+cxx = "1"
+cxx-qt = "0.10"
+cxx-qt-lib = { version = "0.10", features = ["qt_full"] }
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+tempfile = "3"
+
+[build-dependencies]
+cxx-qt-build = "0.10"
+qt-build-utils = "0.10"
+
+# Pixel work is far too slow unoptimised, as in the core.
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,4 @@
+# The toolchain of the product (the spike is built with the same one).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
