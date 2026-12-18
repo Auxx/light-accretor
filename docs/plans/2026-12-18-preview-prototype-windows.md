@@ -302,8 +302,10 @@ Filled in during the prototype.
   `AdvancedColorInfoChanged` per step, with the new SDR white level
   already in them, and no Win32 message; both surfaces redrew in the same
   second.
-- **Still open** (in the report): whether dragging the slider queues up
-  gain map renditions (not coalesced in the spike).
+- **Gain map JPEGs and the slider** (the owner's second log, a gain map
+  JPEG result): one rendition per step, 78–82 ms plus a 36–42 ms fit; two
+  steps in one second didn't pile up. Renditions aren't coalesced, so
+  REQ-PREV should render only the latest headroom (in the report).
 - **Wrap-up written:** the report, D-4, the brief's §3 Windows, the MVP's
   risk and status. The plan's status goes to **Done** with the pull
   request's number.

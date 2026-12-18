@@ -215,7 +215,18 @@ W8 was measured on S13 by the orchestrator.
 The owner's log of a slider move (2026-12-18) shows which event carries
 it (W3) and that both surfaces redraw in the same second.
 
-**Still open:** whether dragging the slider queues up renditions of gain
-map JPEGs. Each slider step changes the headroom, and the spike doesn't
-coalesce the renditions. The logged move had no gain map JPEG open.
-REQ-PREV should ask for the latest headroom only to be rendered.
+A second log, with a gain map JPEG result (1032×581 in its area), shows
+what a slider step costs:
+
+- Each step renders the gain map JPEG once more, at the new headroom:
+  78–82 ms for the rendition and 36–42 ms for the fit.
+- Two steps inside one second didn't pile up: each was finished before
+  the next arrived.
+- Until the new rendition arrives, the old one is shown at the new SDR
+  white level for about 120 ms. Here the weight stayed 1.000 (the file's
+  capacity is below 4.43×), so nothing visible changed.
+
+The spike doesn't coalesce the renditions. A large gain map JPEG source
+would take longer per step (S8: 142–181 ms in a debug build), so a fast
+drag could queue them up. REQ-PREV should render only the latest headroom
+and drop the ones it has passed.
