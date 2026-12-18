@@ -1642,6 +1642,9 @@ fn ac_cli_007_a_second_ctrl_c_stops_at_once() {
     let (mut child, rx, _dir) = run_many();
     let mut lines = wait_for_second_result(&rx);
     interrupt(&child);
+    // Linux doesn't queue a second SIGINT that arrives while the first is
+    // still pending: the two would merge into one, which only cancels.
+    std::thread::sleep(std::time::Duration::from_millis(200));
     interrupt(&child);
     let status = child.wait().unwrap();
     lines.extend(rx.iter());
