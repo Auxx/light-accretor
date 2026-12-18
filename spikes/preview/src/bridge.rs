@@ -138,6 +138,15 @@ impl qobject::Preview {
                     folder.display(),
                     list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
                 );
+                if list.is_empty() {
+                    let text = format!(
+                        "No saved profiles in {}: save one with `light-accretor-cli profile save <name> --settings <file>`",
+                        folder.display()
+                    );
+                    log::warn!("{text}");
+                    self.as_mut().set_status(qstring(&text));
+                    self.as_mut().set_is_error(true);
+                }
                 let mut rust = self.as_mut().rust_mut();
                 rust.store_folder = folder;
                 rust.profile_list = list;
