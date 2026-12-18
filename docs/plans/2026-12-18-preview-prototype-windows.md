@@ -1,6 +1,6 @@
 # Preview prototype, Windows
 
-> Status: **In progress** (tasks 4 of 4)
+> Status: **Done** (#19)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Can start at once: it
 > needs only the core, which is merged.
 
