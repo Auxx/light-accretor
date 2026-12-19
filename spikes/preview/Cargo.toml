@@ -3,10 +3,17 @@ name = "preview"
 version = "0.0.0"
 edition = "2024"
 publish = false
+# src/bin/wayland-probe.rs is built by probe/Cargo.toml: the cxx-qt library
+# build.rs links into every binary of this package needs bridge.rs.
+autobins = false
 description = "Prototype: the preview (a source image and its result side by side) on Windows and Linux"
 
 # Not part of the product's workspace.
 [workspace]
+
+[[bin]]
+name = "preview"
+path = "src/main.rs"
 
 [dependencies]
 light-accretor = { path = "../.." }
@@ -38,6 +45,11 @@ windows = { version = "0.62", features = [
     "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# The native surface of the preview areas on Wayland (Task 1 probe, Task 2).
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [build-dependencies]
 cxx-qt-build = "0.10"

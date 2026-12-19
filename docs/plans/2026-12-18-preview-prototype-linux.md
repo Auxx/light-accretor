@@ -133,4 +133,42 @@ started by the owner's approval of this plan. It settles the Linux
 
 ## Notes
 
-Filled in during the prototype.
+### Wave 1 (Task 1), 2026-12-19: done
+
+- **Dependencies** (the owner's choice, 2026-12-19): the Rust crates
+  `wayland-client` 0.31 and `wayland-protocols` 0.32 (`client`, `staging`),
+  Linux only, rather than C glue from `wayland-scanner` as in Kinoteka.
+  `wayland-protocols` 0.32.13 has color-management-v1 at version 3.
+- **The probe has its own package**, `spikes/preview/probe/`, which builds
+  `src/bin/wayland-probe.rs`: the preview's `build.rs` links the cxx-qt
+  library into every binary of its package, and that library needs
+  `bridge.rs`. The preview's `Cargo.toml` sets `autobins = false`. Run it
+  with `cd spikes/preview/probe && cargo run -q`.
+- **The machine:** two HKC S2741LM, 3840×2160 at 160 Hz, scale 2
+  (DP-2, DP-3); KWin's `wl_compositor` v6, `wp_color_manager_v1` v3
+  (sends only `ready2`), `wp_viewporter`, `wp_fractional_scale_manager_v1`,
+  `wp_single_pixel_buffer_manager_v1`, `zwp_linux_dmabuf_v1` v6,
+  `wp_color_representation_manager_v1`, `kde_external_brightness_v1`.
+- **L1:** `wl_shm` offers `Abgr16161616f`, `Xbgr16161616f`,
+  `Abgr16161616`, `Xbgr16161616` and the 10-bit formats. A still image
+  needs no GPU context: Task 2 uses `wl_shm` with `Abgr16161616f`.
+- **L2:** features `parametric`, `set_primaries`, `set_luminances`,
+  `set_mastering_display_primaries`, `extended_target_volume`,
+  `windows_scrgb`, `windows_bt2100`; `create_windows_scrgb` is ready. Task 2
+  tags every image as Windows scRGB, the same buffer as on Windows.
+- **L3** (only needed if L2 changes): named primaries sRGB, PAL-M, PAL,
+  NTSC, generic film, BT.2020, CIE XYZ, DCI-P3, Display P3, Adobe RGB;
+  custom primaries accepted; no ICC (`icc_v2_v4` absent). Transfer
+  functions gamma 2.2, PQ, `ext_linear`, BT.1886, HLG,
+  `compound_power_2_4` (the sRGB curve; the deprecated `srgb` isn't
+  offered). Every parametric description tried was ready: `ext_linear`
+  with sRGB primaries (with and without a BT.2020 mastering volume), PQ and
+  HLG with BT.2020, gamma 2.2 with Display P3, `compound_power_2_4` with
+  Adobe RGB, gamma 2.2 with custom (Adobe RGB) primaries.
+- **L4, HDR on:** each output's description: BT.2020 primaries, gamma 2.2,
+  luminances 0–1405 nits with reference (SDR white) 203 nits on DP-2 and
+  204 on DP-3; target primaries close to Display P3, target luminance
+  0.005–1405 nits, max CLL 1405, max FALL 911. A surface that isn't mapped
+  gets the default (sRGB, gamma 2.2, 0.2–80 nits, reference 80), so Task 3
+  reads the feedback of the mapped subsurface.
+- **L4, HDR off:** to do: the probe's output with HDR off in Plasma.
