@@ -1,6 +1,6 @@
 # Preview prototype, Linux
 
-> Status: **In progress** (tasks 2 of 4)
+> Status: **In progress** (tasks 3 of 4)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Starts when the
 > [Windows preview prototype](2026-12-18-preview-prototype-windows.md) is
 > merged.
@@ -234,3 +234,30 @@ started by the owner's approval of this plan. It settles the Linux
   list so far: 100 % and 150 % scale, a drag-resize by hand, moving between
   displays, the right-click menu over the image, HDR off on one display
   (L7: KWin's SDR target gamut is sRGB, see wave 1).
+
+### Wave 3, Task 3, 2026-12-19: done (Task 4 still to do)
+
+- **The values** (`src/linux/display.rs`): the feedback of the parent's
+  `wl_surface` (Qt's top-level, always mapped), not a subsurface's: it gave
+  the output's description at once. `get_preferred` → `ready2` →
+  `get_information`; the peak is the target maximum luminance, else the
+  maximum; the headroom is peak / reference, at least 1.
+- **L5, the scale** _(My call.)_: the surfaces are Windows scRGB, whose
+  reference white the protocol tells a compositor to take as 2.5375
+  (203 nits) and map to the output's SDR white. So the working image's 1.0
+  goes into the buffer as 2.5375 whatever Plasma's SDR brightness is;
+  Plasma's SDR white level only sets the headroom. `brightness.rs` is
+  unchanged: Linux gives it SDR white 203, peak 203 × headroom, HDR on.
+  Task 4 checks it: at two SDR brightness settings the preview's SDR white
+  must match the desktop's.
+- **Events:** nothing dispatches our queue by itself, so a thread asks the
+  GUI thread to dispatch it every 250 ms (`display_polled`).
+- **L4, measured on DP-3:** reference 204 nits, 0–1405, target max 1405,
+  max CLL 1405, max FALL 911: headroom 6.887. Changing DP-3's SDR
+  brightness to 150 with `kscreen-doctor` sent `preferred_changed2` within
+  250 ms (reference 150, headroom 9.367); the images were redrawn and
+  `samples/android.jpg` (a gain map JPEG, L8) rendered again at 9.37×;
+  restored to 204, which came back as an event too.
+- **For Task 4**, added to wave 2's list: the window on DP-2 and moved
+  between displays (does `preferred_changed2` arrive?); HDR off (headroom
+  1, scale still 2.5375: is SDR white right?); the scale check above.
