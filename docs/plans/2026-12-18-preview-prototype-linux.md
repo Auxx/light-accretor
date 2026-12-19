@@ -171,4 +171,12 @@ started by the owner's approval of this plan. It settles the Linux
   0.005–1405 nits, max CLL 1405, max FALL 911. A surface that isn't mapped
   gets the default (sRGB, gamma 2.2, 0.2–80 nits, reference 80), so Task 3
   reads the feedback of the mapped subsurface.
-- **L4, HDR off:** to do: the probe's output with HDR off in Plasma.
+- **L4, HDR off** (DP-3 only, DP-2 still on): DP-3's description becomes
+  sRGB primaries, gamma 2.2, luminances 0.01–200 nits with reference
+  (SDR white) 200 nits, target primaries sRGB, target 0.01–200 nits, max
+  CLL and FALL 200: the headroom is 1. DP-2's is unchanged. The manager's
+  features, transfer functions and primaries don't change, and every
+  description tried is still ready. With HDR off KWin's target gamut is
+  sRGB, not the panel's: for L7 (Display P3 and BT.2020 sources on an SDR
+  display) Task 4 checks whether KWin maps wide-gamut pixels into it or
+  clips them, and whether Plasma's colour profile setting changes this.
