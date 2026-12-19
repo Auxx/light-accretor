@@ -1,6 +1,6 @@
 # Preview prototype, Linux
 
-> Status: **Approved** (owner, 2026-12-18)
+> Status: **In progress** (tasks 0 of 4)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Starts when the
 > [Windows preview prototype](2026-12-18-preview-prototype-windows.md) is
 > merged.
