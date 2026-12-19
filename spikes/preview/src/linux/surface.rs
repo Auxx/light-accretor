@@ -59,21 +59,9 @@ use wayland_protocols::wp::color_management::v1::client::wp_image_description_v1
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
+use super::display::{self, OutputValues, Watcher};
 use crate::brightness::{self, DisplayValues};
 use crate::images::PreviewImage;
-
-/// Placeholder until Task 3 watches the display: what it will call when the
-/// display's values change.
-pub type Notify = Box<dyn Fn()>;
-
-/// The display values until Task 3 reads them from KWin: an HDR display
-/// with SDR white at 203 nits (what KWin reported in Task 1) and a 1000 nit
-/// peak.
-const PLACEHOLDER_DISPLAY: DisplayValues = DisplayValues {
-    sdr_white_nits: 203.0,
-    peak_nits: 1000.0,
-    hdr: true,
-};
 
 /// Bytes per pixel of `Abgr16161616f`.
 const BYTES_PER_PIXEL: u32 = 8;
@@ -101,6 +89,10 @@ pub struct Surfaces {
     parent: Parent,
     /// What the display the window is on shows: scales the images.
     display: DisplayValues,
+    /// What KWin said the display is (L4), for the log.
+    output: Option<OutputValues>,
+    /// The parent surface's feedback: tells when the display's values change.
+    watcher: Option<Watcher>,
     areas: Vec<Surface>,
 }
 
@@ -121,7 +113,9 @@ struct Wl {
 
 /// The events of our queue.
 #[derive(Default)]
-struct State {
+pub struct State {
+    /// L4: what the parent's surface feedback has told so far.
+    pub(super) display: display::Collector,
     features: Vec<WEnum<Feature>>,
     manager_done: bool,
     /// The scRGB description: `None` until KWin answers, then ready or why not.
@@ -148,7 +142,7 @@ struct Surface {
 impl Surfaces {
     /// Binds our globals on our own queue and creates one hidden subsurface
     /// per area under the parent.
-    pub fn new(parent: Parent, names: &[&'static str], _notify: Notify) -> Result<Surfaces> {
+    pub fn new(parent: Parent, names: &[&'static str]) -> Result<Surfaces> {
         if parent.display == 0 || parent.surface == 0 {
             return Err(anyhow!(
                 "no wl_display or no wl_surface: not on Wayland, or the window isn't shown yet"
@@ -250,10 +244,36 @@ impl Surfaces {
             },
             (parent.scale)()
         );
+
+        // L4: the display's values, from the feedback of the (mapped) parent.
+        let watcher = wl.manager.as_ref().map(|m| Watcher::new(m, &parent_surface, &wl.qh));
+        let mut output = None;
+        if watcher.is_some() {
+            for _ in 0..10 {
+                queue.roundtrip(&mut state).context("roundtrip")?;
+                if let Some((why, values)) = state.display.take().pop() {
+                    log::info!("display: {} ({why})", values.describe());
+                    output = Some(values);
+                    break;
+                }
+            }
+        }
+        let display = match &output {
+            Some(o) => display::surface_values(o),
+            None => {
+                log::error!("display: KWin gave no values for the display: assuming SDR white 203 nits, headroom 1");
+                display::surface_values(&OutputValues {
+                    reference_nits: display::SCRGB_REFERENCE_NITS,
+                    max_nits: display::SCRGB_REFERENCE_NITS,
+                    ..OutputValues::default()
+                })
+            }
+        };
         log::info!(
-            "display: placeholder until Task 3: SDR white {} nits, peak {} nits, HDR on",
-            PLACEHOLDER_DISPLAY.sdr_white_nits,
-            PLACEHOLDER_DISPLAY.peak_nits
+            "display: the surfaces' scale {:.4} (SDR white {} nits in scRGB terms), headroom {:.3}",
+            display.scrgb_scale(),
+            display.sdr_white_nits,
+            display.headroom()
         );
         // The input regions and the tags apply with the parent's next commit.
         (parent.commit)();
@@ -263,9 +283,38 @@ impl Surfaces {
             queue,
             state,
             parent,
-            display: PLACEHOLDER_DISPLAY,
+            display,
+            output,
+            watcher,
             areas,
         })
+    }
+
+    /// L4: runs our queue (the feedback's events) and, when KWin sent new
+    /// values for the display, applies them. Returns the log line and whether
+    /// the values the images are drawn with changed (so the worker needs the
+    /// new headroom). Called every few hundred milliseconds on the GUI thread.
+    pub fn poll_display(&mut self) -> Option<(String, bool)> {
+        self.dispatch();
+        let mut line = None;
+        let mut changed = false;
+        for (why, values) in self.state.display.take() {
+            let new = display::surface_values(&values);
+            let differs = new != self.display;
+            line = Some(format!(
+                "{} (event {why}); values {}: scale {:.4}, headroom {:.3}",
+                values.describe(),
+                if differs { "changed" } else { "unchanged" },
+                new.scrgb_scale(),
+                new.headroom()
+            ));
+            self.output = Some(values);
+            if differs {
+                changed = true;
+                self.set_display(new);
+            }
+        }
+        line.map(|l| (l, changed))
     }
 
     /// The display values now in use.
@@ -275,8 +324,7 @@ impl Surfaces {
 
     /// The display's values changed: draws the current images again with the
     /// new scale. No refit is needed for a new SDR white level.
-    #[allow(dead_code)] // Task 3
-    pub fn set_display(&mut self, display: DisplayValues) {
+    fn set_display(&mut self, display: DisplayValues) {
         self.display = display;
         self.dispatch();
         let (scale, frame) = ((self.parent.scale)(), (self.parent.frame)());
@@ -355,6 +403,9 @@ impl Surfaces {
     /// 6): per surface the colour-management surface, the viewport, the
     /// subsurface, the surface and its buffers; then our globals and queue.
     pub fn shutdown(&mut self) {
+        if let Some(w) = self.watcher.take() {
+            w.destroy();
+        }
         for s in self.areas.drain(..) {
             s.destroy();
         }

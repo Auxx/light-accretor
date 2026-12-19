@@ -343,9 +343,22 @@ impl qobject::Preview {
                 }),
                 commit: Box::new(move || unsafe { qobject::preview_window_update(it()) }),
             };
-            match Surfaces::new(parent, &["source", "result"], Box::new(|| {})) {
+            match Surfaces::new(parent, &["source", "result"]) {
                 Ok(s) => {
                     self.as_mut().rust_mut().surfaces = Some(s);
+                    // L4: nothing dispatches our queue by itself (Qt's thread
+                    // reads the socket, our events wait in our queue), so a
+                    // thread asks the GUI thread to dispatch it every 250 ms.
+                    // It ends when the Preview is gone (`queue` fails).
+                    let qt = self.qt_thread();
+                    std::thread::spawn(move || {
+                        loop {
+                            std::thread::sleep(std::time::Duration::from_millis(250));
+                            if qt.queue(|p| p.display_polled()).is_err() {
+                                break;
+                            }
+                        }
+                    });
                     for area in [images::SOURCE_AREA, images::RESULT_AREA] {
                         self.as_mut().refresh(area);
                     }
@@ -446,6 +459,25 @@ impl qobject::Preview {
             s.set_display(reading.values);
         }
         self.as_mut().send_headroom();
+    }
+
+    /// L4: dispatches our Wayland queue; if KWin sent new values for the
+    /// display, the images are drawn again with them (the surfaces do that) and
+    /// gain map JPEGs are rendered again at the new headroom (L8).
+    #[cfg(target_os = "linux")]
+    fn display_polled(mut self: Pin<&mut Self>) {
+        let polled = self
+            .as_mut()
+            .rust_mut()
+            .surfaces
+            .as_mut()
+            .and_then(|s| s.poll_display());
+        if let Some((line, changed)) = polled {
+            log::info!("display changed: {line}");
+            if changed {
+                self.as_mut().send_headroom();
+            }
+        }
     }
 
     /// Shows the latest image of `area` on its surface.
