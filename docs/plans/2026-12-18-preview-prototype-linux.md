@@ -1,6 +1,6 @@
 # Preview prototype, Linux
 
-> Status: **In progress** (tasks 0 of 4)
+> Status: **In progress** (tasks 2 of 4)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Starts when the
 > [Windows preview prototype](2026-12-18-preview-prototype-windows.md) is
 > merged.
@@ -180,3 +180,57 @@ started by the owner's approval of this plan. It settles the Linux
   sRGB, not the panel's: for L7 (Display P3 and BT.2020 sources on an SDR
   display) Task 4 checks whether KWin maps wide-gamut pixels into it or
   clips them, and whether Plasma's colour profile setting changes this.
+
+### Wave 2 (Task 2), 2026-12-19: done
+
+- **The surfaces** (`src/linux/surface.rs`, the same interface as
+  Windows' `Surfaces`): Qt gives only the `wl_display` and the window's
+  `wl_surface`, through the QPA native interface (`cpp/helpers.cpp`;
+  `build.rs` adds QtGui's QPA include folder on Linux). Everything else is
+  ours, on our own event queue: per area a `wl_surface`, a `wl_subsurface`,
+  an empty input region, a `wp_viewport` and a colour-management surface.
+  wayland-client's feature is `system` (it switches on
+  `wayland-backend/client_system`).
+- **L1:** `wl_shm` `Abgr16161616f` works without a GPU context: one buffer
+  per image, filled by `brightness::to_display`, then f16, alpha 1; each
+  is destroyed on `wl_buffer.release`.
+- **L2:** every surface is tagged with `create_windows_scrgb`, perceptual
+  intent; KWin raised no protocol error in any run. L3 wasn't needed.
+- **Scale:** the owner's displays run at a fractional scale: the window's
+  device pixel ratio is 1.4917 (179/120), while `Screen.devicePixelRatio`
+  gives the integer `wl_output` scale 2. `Main.qml` now uses the window's
+  ratio (`mainWindow.devicePixelRatio`), and reports again when it
+  changes; Windows gets the same value as before. The buffer is in device
+  pixels, the viewport's destination the logical size rounded down, and
+  the source is cropped to the device pixels it covers (at most about one
+  pixel per edge), so the image is 1:1. _(My call, by the implementer.)_
+  Every run so far was at this ratio; 100 % is for Task 4.
+- **L6:** synchronised mode. After each `set_area` and `show` our surfaces
+  commit and `QQuickWindow::update()` makes Qt commit the parent; in
+  `WAYLAND_DEBUG` our position, destination and commit come before Qt's
+  parent commit in every step of a scripted resize. While the window
+  resizes the old image is stretched; about 150 ms after the last step it
+  refits 1:1, as on Windows. `PREVIEW_SUBSURFACE=desync` switches to
+  desynchronised mode for comparison.
+- **L9:** the right-click menu is an `xdg_popup` (`get_popup` with a
+  grab), drawn on top, but scripted runs couldn't open it over the image
+  (no input serial without focus): the owner's right-click in Task 4.
+  Shutdown (`PREVIEW_CLOSE_TEST`): `onClosing` → `shutdown()` destroys the
+  colour-management surfaces, viewports, subsurfaces, surfaces, buffers and
+  globals before Qt's `xdg_toplevel` and `wl_surface`; exit code 0.
+  `--quit-after` skips this path (`process::exit`). If Qt recreates the
+  window's `wl_surface` (hide, then show) ours aren't recreated: not
+  handled in the prototype.
+- **Testing aids** (Linux, by environment variable): `PREVIEW_RESIZE_TEST`
+  (30 steps of a scripted resize), `PREVIEW_CLOSE_TEST=<seconds>`,
+  `PREVIEW_MENU_TEST`.
+- **Running** needs `LD_LIBRARY_PATH=third_party/libvips/linux-x86_64/lib`:
+  with the system's libvips 8.18 the preview crashes in `CICP2scRGB`.
+- **The display values** are a placeholder (SDR white 203 nits, peak 1000
+  nits) until Task 3.
+- **Next:** wave 3, Task 3 (`src/linux/display.rs`: the values from the
+  mapped subsurface's preferred image description, redraw on change, gain
+  map headroom), then Task 4 with the owner, in a fresh session. Task 4's
+  list so far: 100 % and 150 % scale, a drag-resize by hand, moving between
+  displays, the right-click menu over the image, HDR off on one display
+  (L7: KWin's SDR target gamut is sRGB, see wave 1).
