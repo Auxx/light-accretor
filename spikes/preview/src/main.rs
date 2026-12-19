@@ -7,6 +7,8 @@
 mod bridge;
 mod brightness;
 mod images;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod windows;
 

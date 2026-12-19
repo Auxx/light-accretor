@@ -115,8 +115,14 @@ ApplicationWindow {
             // window is on. The native surface (Task 2) also needs the place,
             // relative to the window, so any move of the item or an ancestor
             // reports again.
+            // The window's ratio, not the screen's: on Wayland with fractional
+            // scaling the screen reports the integer wl_output scale (2 at
+            // 150 %), the window the real one (Linux Task 2).
+            function dpr() {
+                return mainWindow.devicePixelRatio || Screen.devicePixelRatio
+            }
             function report() {
-                const dpr = Screen.devicePixelRatio
+                const dpr = surface.dpr()
                 const w = Math.round(width * dpr)
                 const h = Math.round(height * dpr)
                 preview.setAreaSize(area.index, w, h)
@@ -139,6 +145,7 @@ ApplicationWindow {
                 function onWidthChanged() { surface.report() }
                 function onHeightChanged() { surface.report() }
                 function onSurfacesAttached() { surface.report() }
+                function onDevicePixelRatioChanged() { surface.report() }
             }
 
             // W7: a menu over the native surface. The surface lets the mouse
@@ -170,9 +177,9 @@ ApplicationWindow {
             Label {
                 anchors.centerIn: parent
                 color: palette.mid
-                text: Math.round(surface.width * Screen.devicePixelRatio) + " × "
-                    + Math.round(surface.height * Screen.devicePixelRatio) + " px ("
-                    + Screen.devicePixelRatio + "×)"
+                text: Math.round(surface.width * surface.dpr()) + " × "
+                    + Math.round(surface.height * surface.dpr()) + " px ("
+                    + surface.dpr() + "×)"
             }
         }
     }

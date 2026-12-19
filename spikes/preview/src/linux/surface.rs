@@ -1,0 +1,788 @@
+//! The native surface of a preview area on Wayland (L1, L2, L6, L9).
+//!
+//! The Wayland objects are ours; only the parent, the top-level window's
+//! `wl_surface`, is Qt's (as in Kinoteka). We share Qt's `wl_display` but use
+//! our own event queue and our own globals, so Qt's queue is never dispatched
+//! here and Qt never sees our events.
+//!
+//! Each area gets its own `wl_surface`, a `wl_subsurface` of the parent with
+//! an empty input region (the mouse and keyboard go to Qt, so Qt's mouse areas
+//! and menus work over the image), a `wp_viewport` and a
+//! `wp_color_management_surface_v1`:
+//!
+//! - L1: the buffers are `wl_shm` in `Abgr16161616f` (half floats, R first in
+//!   memory), no GPU context. One buffer per image, destroyed on release.
+//! - L2: every surface is tagged with `create_windows_scrgb`, so the buffer
+//!   holds the same scRGB as on Windows: linear, sRGB primaries, 1.0 = 80
+//!   nits; the images are scaled by `crate::brightness` as on Windows.
+//! - L6: the subsurface is synchronised: its buffer, viewport and position
+//!   apply with the parent's next commit, which we ask Qt for (a frame of the
+//!   Qt Quick window), so the image moves in the same frame as the layout.
+//!   `PREVIEW_SUBSURFACE=desync` switches to desynchronised mode (a testing
+//!   aid, to compare).
+//! - L9: the buffer is in device pixels with buffer scale 1, and the viewport's
+//!   destination is in the parent's logical pixels, so the image is 1:1 at
+//!   fractional scales too (to the pixel that rounding allows: see
+//!   [`placement`]).
+//!
+//! As on Windows, the surface covers the image only, centred in the area at
+//! the image's size. While the layout moves, the old buffer is shown fitted
+//! into the new area (shrunk only, never enlarged) through the viewport, until
+//! the refitted image arrives.
+
+use std::fs::File;
+use std::io::Write;
+use std::os::fd::AsFd;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::{Context, Result, anyhow};
+use half::f16;
+use half::slice::HalfFloatSliceExt;
+use wayland_client::backend::{Backend, ObjectId};
+use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
+use wayland_client::protocol::wl_buffer::{self, WlBuffer};
+use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_region::WlRegion;
+use wayland_client::protocol::wl_registry::WlRegistry;
+use wayland_client::protocol::wl_shm::{self, WlShm};
+use wayland_client::protocol::wl_shm_pool::WlShmPool;
+use wayland_client::protocol::wl_subcompositor::WlSubcompositor;
+use wayland_client::protocol::wl_subsurface::WlSubsurface;
+use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols::wp::color_management::v1::client::wp_color_management_surface_v1::WpColorManagementSurfaceV1;
+use wayland_protocols::wp::color_management::v1::client::wp_color_manager_v1::{
+    self, Feature, RenderIntent, WpColorManagerV1,
+};
+use wayland_protocols::wp::color_management::v1::client::wp_image_description_v1::{self, WpImageDescriptionV1};
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
+
+use crate::brightness::{self, DisplayValues};
+use crate::images::PreviewImage;
+
+/// Placeholder until Task 3 watches the display: what it will call when the
+/// display's values change.
+pub type Notify = Box<dyn Fn()>;
+
+/// The display values until Task 3 reads them from KWin: an HDR display
+/// with SDR white at 203 nits (what KWin reported in Task 1) and a 1000 nit
+/// peak.
+const PLACEHOLDER_DISPLAY: DisplayValues = DisplayValues {
+    sdr_white_nits: 203.0,
+    peak_nits: 1000.0,
+    hdr: true,
+};
+
+/// Bytes per pixel of `Abgr16161616f`.
+const BYTES_PER_PIXEL: u32 = 8;
+
+/// The parent: Qt's top-level window, and what the surfaces need from it.
+pub struct Parent {
+    /// Qt's `wl_display`.
+    pub display: usize,
+    /// The top-level window's `wl_surface`.
+    pub surface: usize,
+    /// The window's device pixel ratio now (1.5 at 150 %).
+    pub scale: Box<dyn Fn() -> f64>,
+    /// Where the window's content starts in its `wl_surface`, in logical
+    /// pixels: the frame margins of decorations Qt draws itself.
+    pub frame: Box<dyn Fn() -> (i32, i32)>,
+    /// Asks Qt to draw a frame, and so commit the parent (L6).
+    pub commit: Box<dyn Fn()>,
+}
+
+/// The two areas' surfaces and our Wayland objects. Lives on the GUI thread.
+pub struct Surfaces {
+    wl: Wl,
+    queue: EventQueue<State>,
+    state: State,
+    parent: Parent,
+    /// What the display the window is on shows: scales the images.
+    display: DisplayValues,
+    areas: Vec<Surface>,
+}
+
+/// What every surface shares: the connection and our globals.
+struct Wl {
+    conn: Connection,
+    qh: QueueHandle<State>,
+    // Kept for the registry's lifetime; destroyed with the queue.
+    _globals: GlobalList,
+    compositor: WlCompositor,
+    subcompositor: WlSubcompositor,
+    viewporter: WpViewporter,
+    shm: WlShm,
+    manager: Option<WpColorManagerV1>,
+    /// L2: the description every surface is tagged with.
+    scrgb: Option<WpImageDescriptionV1>,
+}
+
+/// The events of our queue.
+#[derive(Default)]
+struct State {
+    features: Vec<WEnum<Feature>>,
+    manager_done: bool,
+    /// The scRGB description: `None` until KWin answers, then ready or why not.
+    scrgb: Option<Result<(), String>>,
+}
+
+struct Surface {
+    name: &'static str,
+    surface: WlSurface,
+    subsurface: WlSubsurface,
+    viewport: WpViewport,
+    colour: Option<WpColorManagementSurfaceV1>,
+    /// The buffers the compositor hasn't released yet (the shown one too).
+    buffers: Vec<(WlBuffer, Arc<AtomicBool>)>,
+    /// The attached buffer's size: the shown image's size.
+    buffer: (u32, u32),
+    /// The area in device pixels, relative to the top-level window's content.
+    area: Option<(i32, i32, i32, i32)>,
+    image: Option<Arc<PreviewImage>>,
+    /// Where the surface is now, to skip a commit when nothing moved.
+    placed: Option<Placement>,
+}
+
+impl Surfaces {
+    /// Binds our globals on our own queue and creates one hidden subsurface
+    /// per area under the parent.
+    pub fn new(parent: Parent, names: &[&'static str], _notify: Notify) -> Result<Surfaces> {
+        if parent.display == 0 || parent.surface == 0 {
+            return Err(anyhow!(
+                "no wl_display or no wl_surface: not on Wayland, or the window isn't shown yet"
+            ));
+        }
+        // SAFETY: Qt's wl_display outlives the surfaces: `shutdown` runs
+        // from `onClosing`, and the QObject that holds us goes before the
+        // application.
+        let backend = unsafe { Backend::from_foreign_display(parent.display as *mut _) };
+        let conn = Connection::from_backend(backend);
+        let (globals, mut queue) = registry_queue_init::<State>(&conn).context("the registry")?;
+        let qh = queue.handle();
+        let compositor: WlCompositor = globals.bind(&qh, 4..=6, ()).context("wl_compositor")?;
+        let subcompositor: WlSubcompositor = globals.bind(&qh, 1..=1, ()).context("wl_subcompositor")?;
+        let viewporter: WpViewporter = globals.bind(&qh, 1..=1, ()).context("wp_viewporter")?;
+        let shm: WlShm = globals.bind(&qh, 1..=2, ()).context("wl_shm")?;
+        let manager: Option<WpColorManagerV1> = match globals.bind(&qh, 1..=3, ()) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                log::error!("surface: no wp_color_manager_v1 ({e}): the images are not tagged");
+                None
+            }
+        };
+        let mut state = State::default();
+        queue.roundtrip(&mut state).context("roundtrip")?;
+
+        // L2: Windows scRGB, if KWin has it; otherwise untagged (L3 would
+        // take over: report it).
+        let mut scrgb = None;
+        if let Some(m) = &manager {
+            let offered = state
+                .features
+                .iter()
+                .any(|f| matches!(f, WEnum::Value(Feature::WindowsScrgb)));
+            log::info!(
+                "surface: wp_color_manager_v1 v{}, {} features{}, windows_scrgb {}",
+                m.version(),
+                state.features.len(),
+                if state.manager_done { "" } else { " (no done event yet)" },
+                if offered { "offered" } else { "NOT offered" }
+            );
+            if offered {
+                let d = m.create_windows_scrgb(&qh, ());
+                for _ in 0..10 {
+                    if state.scrgb.is_some() {
+                        break;
+                    }
+                    queue.roundtrip(&mut state).context("roundtrip")?;
+                }
+                match &state.scrgb {
+                    Some(Ok(())) => {
+                        log::info!("surface: image description windows_scrgb ready");
+                        scrgb = Some(d);
+                    }
+                    Some(Err(why)) => {
+                        log::error!(
+                            "surface: image description windows_scrgb failed: {why}; the images are not tagged"
+                        );
+                        d.destroy();
+                    }
+                    None => {
+                        log::error!("surface: image description windows_scrgb: no answer; the images are not tagged");
+                        d.destroy();
+                    }
+                }
+            }
+        }
+        let wl = Wl {
+            conn,
+            qh,
+            _globals: globals,
+            compositor,
+            subcompositor,
+            viewporter,
+            shm,
+            manager,
+            scrgb,
+        };
+
+        // SAFETY: a live wl_surface proxy of Qt's, of interface wl_surface;
+        // its id is used only while the window exists (see `shutdown`).
+        let parent_surface = unsafe {
+            let id = ObjectId::from_ptr(WlSurface::interface(), parent.surface as *mut _)
+                .map_err(|_| anyhow!("the window's wl_surface isn't a wl_surface"))?;
+            WlSurface::from_id(&wl.conn, id).map_err(|_| anyhow!("the window's wl_surface is invalid"))?
+        };
+        let sync = std::env::var("PREVIEW_SUBSURFACE").as_deref() != Ok("desync");
+        let mut areas = Vec::new();
+        for &name in names {
+            areas.push(Surface::new(&wl, &parent_surface, name, sync));
+        }
+        log::info!(
+            "surface: {} subsurfaces ({}), wl_shm Abgr16161616f buffers, scale {}",
+            areas.len(),
+            if sync {
+                "synchronised"
+            } else {
+                "desynchronised: PREVIEW_SUBSURFACE"
+            },
+            (parent.scale)()
+        );
+        log::info!(
+            "display: placeholder until Task 3: SDR white {} nits, peak {} nits, HDR on",
+            PLACEHOLDER_DISPLAY.sdr_white_nits,
+            PLACEHOLDER_DISPLAY.peak_nits
+        );
+        // The input regions and the tags apply with the parent's next commit.
+        (parent.commit)();
+        wl.conn.flush().context("flush")?;
+        Ok(Surfaces {
+            wl,
+            queue,
+            state,
+            parent,
+            display: PLACEHOLDER_DISPLAY,
+            areas,
+        })
+    }
+
+    /// The display values now in use.
+    pub fn display(&self) -> DisplayValues {
+        self.display
+    }
+
+    /// The display's values changed: draws the current images again with the
+    /// new scale. No refit is needed for a new SDR white level.
+    #[allow(dead_code)] // Task 3
+    pub fn set_display(&mut self, display: DisplayValues) {
+        self.display = display;
+        self.dispatch();
+        let (scale, frame) = ((self.parent.scale)(), (self.parent.frame)());
+        for s in &mut self.areas {
+            let Some(image) = s.image.clone() else {
+                continue;
+            };
+            match s.present(&self.wl, &image, &self.display) {
+                Ok(()) => {
+                    s.place(scale, frame, true);
+                    s.surface.commit();
+                    log::info!(
+                        "surface {}: redrawn at scRGB scale {:.3}",
+                        s.name,
+                        self.display.scrgb_scale()
+                    );
+                }
+                Err(e) => log::error!("surface {}: {e:#}", s.name),
+            }
+        }
+        self.commit_parent();
+    }
+
+    /// The area `index` moved or changed size (device pixels, relative to the
+    /// top-level window's content).
+    pub fn set_area(&mut self, index: usize, rect: (i32, i32, i32, i32)) {
+        self.dispatch();
+        let (scale, frame) = ((self.parent.scale)(), (self.parent.frame)());
+        let Some(s) = self.areas.get_mut(index) else {
+            return;
+        };
+        s.area = Some(rect);
+        if s.place(scale, frame, false) {
+            s.surface.commit();
+            self.commit_parent();
+        }
+    }
+
+    /// Shows `image` in area `index`, or hides the surface without one.
+    pub fn show(&mut self, index: usize, image: Option<Arc<PreviewImage>>) {
+        self.dispatch();
+        let (scale, frame) = ((self.parent.scale)(), (self.parent.frame)());
+        let Some(s) = self.areas.get_mut(index) else {
+            return;
+        };
+        let same = match (&s.image, &image) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        s.image = image;
+        match s.image.clone() {
+            None => {
+                log::info!("surface {}: no image, hidden", s.name);
+                s.surface.attach(None, 0, 0);
+                s.surface.commit();
+                s.placed = None;
+                s.buffer = (0, 0);
+            }
+            Some(image) => {
+                if let Err(e) = s.present(&self.wl, &image, &self.display) {
+                    log::error!("surface {}: {e:#}", s.name);
+                    return;
+                }
+                s.place(scale, frame, true);
+                s.surface.commit();
+            }
+        }
+        self.commit_parent();
+    }
+
+    /// Destroys our objects while Qt's window still exists (Kinoteka, problem
+    /// 6): per surface the colour-management surface, the viewport, the
+    /// subsurface, the surface and its buffers; then our globals and queue.
+    pub fn shutdown(&mut self) {
+        for s in self.areas.drain(..) {
+            s.destroy();
+        }
+        if let Some(d) = self.wl.scrgb.take() {
+            d.destroy();
+        }
+        if let Some(m) = self.wl.manager.take() {
+            m.destroy();
+        }
+        self.wl.viewporter.destroy();
+        self.wl.subcompositor.destroy();
+        if self.wl.shm.version() >= 2 {
+            self.wl.shm.release();
+        }
+        // The parent commits once more without the subsurfaces.
+        (self.parent.commit)();
+        if let Err(e) = self.wl.conn.flush() {
+            log::error!("surface: flush: {e}");
+        }
+        log::info!("surface: shut down");
+    }
+
+    /// Runs our queue's events (buffer releases) that Qt's thread has read.
+    fn dispatch(&mut self) {
+        if let Err(e) = self.queue.dispatch_pending(&mut self.state) {
+            log::error!("surface: dispatch: {e}");
+        }
+        for s in &mut self.areas {
+            s.buffers.retain(|(_, released)| !released.load(Ordering::Relaxed));
+        }
+    }
+
+    /// Sends our commits, then asks Qt for the parent's commit that applies
+    /// them (L6).
+    fn commit_parent(&self) {
+        if let Err(e) = self.wl.conn.flush() {
+            log::error!("surface: flush: {e}");
+        }
+        (self.parent.commit)();
+    }
+}
+
+impl Drop for Surfaces {
+    fn drop(&mut self) {
+        if !self.areas.is_empty() {
+            self.shutdown();
+        }
+    }
+}
+
+impl Surface {
+    fn new(wl: &Wl, parent: &WlSurface, name: &'static str, sync: bool) -> Surface {
+        let qh = &wl.qh;
+        let surface = wl.compositor.create_surface(qh, ());
+        // No input: the mouse and keyboard reach Qt's window underneath.
+        let region = wl.compositor.create_region(qh, ());
+        surface.set_input_region(Some(&region));
+        region.destroy();
+        let subsurface = wl.subcompositor.get_subsurface(&surface, parent, qh, ());
+        if sync {
+            subsurface.set_sync();
+        } else {
+            subsurface.set_desync();
+        }
+        let viewport = wl.viewporter.get_viewport(&surface, qh, ());
+        let colour = match (&wl.manager, &wl.scrgb) {
+            (Some(m), Some(d)) => {
+                let c = m.get_surface(&surface, qh, ());
+                c.set_image_description(d, RenderIntent::Perceptual);
+                Some(c)
+            }
+            _ => None,
+        };
+        // Applies the input region and the tag; no buffer yet: hidden.
+        surface.commit();
+        Surface {
+            name,
+            surface,
+            subsurface,
+            viewport,
+            colour,
+            buffers: Vec::new(),
+            buffer: (0, 0),
+            area: None,
+            image: None,
+            placed: None,
+        }
+    }
+
+    /// Copies `image` into a new `wl_shm` buffer 1:1 and attaches it; the
+    /// caller places and commits.
+    fn present(&mut self, wl: &Wl, image: &PreviewImage, display: &DisplayValues) -> Result<()> {
+        let (w, h) = (image.width, image.height);
+        let n = w as usize * h as usize * 4;
+        if image.pixels.len() < n || w == 0 || h == 0 {
+            return Err(anyhow!("the image has {} values, not {n}", image.pixels.len()));
+        }
+        let stride = w
+            .checked_mul(BYTES_PER_PIXEL)
+            .ok_or_else(|| anyhow!("the image is too wide"))?;
+        let size = i32::try_from(stride as u64 * h as u64).context("the image is too large for a wl_shm pool")?;
+
+        // As on Windows (W4): working values × SDR white / 80 nits, then to
+        // half floats. Alpha is ignored, as on Windows: set to 1.
+        let mut scaled = Vec::new();
+        brightness::to_display(&image.pixels[..n], display, &mut scaled);
+        for a in scaled.iter_mut().skip(3).step_by(4) {
+            *a = 1.0;
+        }
+        let mut halves = vec![f16::ZERO; n];
+        halves.convert_from_f32_slice(&scaled);
+        let mut bytes = Vec::with_capacity(n * 2);
+        for v in &halves {
+            bytes.extend_from_slice(&v.to_bits().to_le_bytes());
+        }
+
+        let mut file: File = tempfile::tempfile().context("a file for the wl_shm pool")?;
+        file.write_all(&bytes).context("writing the wl_shm pool")?;
+        let pool: WlShmPool = wl.shm.create_pool(file.as_fd(), size, &wl.qh, ());
+        let released = Arc::new(AtomicBool::new(false));
+        let buffer = pool.create_buffer(
+            0,
+            w as i32,
+            h as i32,
+            stride as i32,
+            wl_shm::Format::Abgr16161616f,
+            &wl.qh,
+            released.clone(),
+        );
+        // The buffer keeps the memory; the pool and the file can go.
+        pool.destroy();
+        drop(file);
+
+        self.surface.attach(Some(&buffer), 0, 0);
+        self.surface.damage_buffer(0, 0, w as i32, h as i32);
+        if self.buffer != (w, h) {
+            log::info!(
+                "surface {}: buffer {}×{} → {}×{} Abgr16161616f",
+                self.name,
+                self.buffer.0,
+                self.buffer.1,
+                w,
+                h
+            );
+        }
+        self.buffer = (w, h);
+        self.buffers.push((buffer, released));
+        Ok(())
+    }
+
+    /// Places the surface (position and viewport, both applied on the next
+    /// commit): the image's size fitted into the area (shrunk only), centred.
+    /// True if something changed (or `force`), so the caller commits.
+    fn place(&mut self, scale: f64, frame: (i32, i32), force: bool) -> bool {
+        let (Some(area), Some(_)) = (self.area, &self.image) else {
+            return false;
+        };
+        let Some(p) = placement(area, self.buffer, scale, frame) else {
+            return false;
+        };
+        if !force && self.placed == Some(p) {
+            return false;
+        }
+        if self.placed.map(|q| (q.x, q.y, q.width, q.height, q.one_to_one))
+            != Some((p.x, p.y, p.width, p.height, p.one_to_one))
+        {
+            let (_, _, aw, ah) = area;
+            log::info!(
+                "surface {}: area {aw}×{ah} → surface {}×{} logical at ({}, {}), scale {scale}, {}",
+                self.name,
+                p.width,
+                p.height,
+                p.x,
+                p.y,
+                if p.one_to_one {
+                    format!(
+                        "1:1 (buffer {}×{} of {}×{})",
+                        p.source.2, p.source.3, self.buffer.0, self.buffer.1
+                    )
+                } else {
+                    format!("stretched from {}×{} until the refit", self.buffer.0, self.buffer.1)
+                }
+            );
+        }
+        self.placed = Some(p);
+        self.subsurface.set_position(p.x, p.y);
+        let (sx, sy, sw, sh) = p.source;
+        self.viewport.set_source(sx as f64, sy as f64, sw as f64, sh as f64);
+        self.viewport.set_destination(p.width, p.height);
+        true
+    }
+
+    /// Destroys this surface's objects, in the order of the brief (L9).
+    fn destroy(self) {
+        if let Some(c) = self.colour {
+            c.destroy();
+        }
+        self.viewport.destroy();
+        self.subsurface.destroy();
+        self.surface.destroy();
+        for (b, released) in self.buffers {
+            if !released.load(Ordering::Relaxed) {
+                b.destroy();
+            }
+        }
+    }
+}
+
+/// Where a surface goes in the parent and which part of its buffer it shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Placement {
+    /// The position in the parent's surface, logical pixels.
+    x: i32,
+    y: i32,
+    /// The viewport's destination, logical pixels.
+    width: i32,
+    height: i32,
+    /// The viewport's source in buffer pixels: x, y, width, height.
+    source: (u32, u32, u32, u32),
+    /// The buffer is shown at its own size: one buffer pixel per device pixel.
+    one_to_one: bool,
+}
+
+/// The surface for a buffer of `buffer` device pixels in `area` (device
+/// pixels, relative to the window's content), at the window's `scale`, with
+/// the content at `frame` (logical) in the parent surface.
+///
+/// The image is fitted into the area (shrunk only) and centred, as on
+/// Windows. When it fits as it is (the image was made for this area), the
+/// destination is the largest whole logical size whose device size, as the
+/// compositor rounds it, isn't larger than the buffer, and the source is that
+/// many buffer pixels, centred: 1:1, at most a pixel cropped per edge at a
+/// fractional scale (and at scale 2 with an odd size). Otherwise (the old
+/// image during a live resize) the whole buffer is stretched.
+fn placement(area: (i32, i32, i32, i32), buffer: (u32, u32), scale: f64, frame: (i32, i32)) -> Option<Placement> {
+    let (ax, ay, aw, ah) = area;
+    let (bw, bh) = buffer;
+    if bw == 0 || bh == 0 || scale.is_nan() || scale <= 0.0 {
+        return None;
+    }
+    let fit = (aw.max(1) as f64 / bw as f64)
+        .min(ah.max(1) as f64 / bh as f64)
+        .min(1.0);
+    let w = ((bw as f64 * fit).round() as i32).max(1);
+    let h = ((bh as f64 * fit).round() as i32).max(1);
+    let one_to_one = (w as u32, h as u32) == buffer;
+    // Per axis: logical size, crop offset and cropped size in buffer pixels.
+    let axis = |device: i32, buffer: u32| -> (i32, u32, u32) {
+        if one_to_one {
+            let logical = ((buffer as f64 / scale + 1e-6).floor() as i32).max(1);
+            let covered = ((logical as f64 * scale).round() as u32).clamp(1, buffer);
+            (logical, (buffer - covered) / 2, covered)
+        } else {
+            (((device as f64 / scale).round() as i32).max(1), 0, buffer)
+        }
+    };
+    let (lw, sx, sw) = axis(w, bw);
+    let (lh, sy, sh) = axis(h, bh);
+    let dx = ax + (aw - w) / 2 + sx as i32;
+    let dy = ay + (ah - h) / 2 + sy as i32;
+    Some(Placement {
+        x: (dx as f64 / scale).round() as i32 + frame.0,
+        y: (dy as f64 / scale).round() as i32 + frame.1,
+        width: lw,
+        height: lh,
+        source: (sx, sy, sw, sh),
+        one_to_one,
+    })
+}
+
+// ------------------------------------------------------------------ events
+
+impl Dispatch<WlRegistry, GlobalListContents> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: <WlRegistry as Proxy>::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // Globals that come and go later don't matter to a prototype.
+    }
+}
+
+impl Dispatch<WpColorManagerV1, ()> for State {
+    fn event(
+        st: &mut Self,
+        _: &WpColorManagerV1,
+        e: wp_color_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match e {
+            wp_color_manager_v1::Event::SupportedFeature { feature } => st.features.push(feature),
+            wp_color_manager_v1::Event::Done => st.manager_done = true,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WpImageDescriptionV1, ()> for State {
+    fn event(
+        st: &mut Self,
+        _: &WpImageDescriptionV1,
+        e: wp_image_description_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match e {
+            // Version 3 sends only `ready2`; `ready` is version 1's.
+            wp_image_description_v1::Event::Ready { .. } | wp_image_description_v1::Event::Ready2 { .. } => {
+                st.scrgb = Some(Ok(()))
+            }
+            wp_image_description_v1::Event::Failed { cause, msg } => st.scrgb = Some(Err(format!("{cause:?}: {msg}"))),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlBuffer, Arc<AtomicBool>> for State {
+    fn event(
+        _: &mut Self,
+        b: &WlBuffer,
+        e: wl_buffer::Event,
+        released: &Arc<AtomicBool>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = e {
+            b.destroy();
+            released.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+delegate_noop!(State: WlCompositor);
+delegate_noop!(State: WlSubcompositor);
+delegate_noop!(State: WlSubsurface);
+delegate_noop!(State: WlRegion);
+delegate_noop!(State: WlShmPool);
+delegate_noop!(State: WpViewporter);
+delegate_noop!(State: WpViewport);
+delegate_noop!(State: WpColorManagementSurfaceV1);
+// Formats (Task 1 found Abgr16161616f), and enter, leave and the preferred
+// scale of our surfaces: the scale is the parent's.
+delegate_noop!(State: ignore WlShm);
+delegate_noop!(State: ignore WlSurface);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn at_scale_2_an_even_image_is_1_to_1_and_centred() {
+        let p = placement((16, 100, 1376, 1382), (1376, 774), 2.0, (0, 0)).unwrap();
+        assert_eq!(
+            p,
+            Placement {
+                x: 8,
+                y: 202,
+                width: 688,
+                height: 387,
+                source: (0, 0, 1376, 774),
+                one_to_one: true
+            }
+        );
+    }
+
+    #[test]
+    fn at_scale_2_an_odd_size_loses_one_pixel() {
+        let p = placement((0, 0, 1375, 1000), (1375, 775), 2.0, (0, 0)).unwrap();
+        assert!(p.one_to_one);
+        assert_eq!((p.width, p.height), (687, 387));
+        assert_eq!(p.source, (0, 0, 1374, 774));
+    }
+
+    #[test]
+    fn at_150_percent_the_covered_device_pixels_never_exceed_the_buffer() {
+        // From 2: one logical pixel is 1.5 device pixels, so a 1-pixel image
+        // can't be 1:1 at 150 %.
+        for size in 2..2000u32 {
+            let p = placement((0, 0, 4000, 4000), (size, size), 1.5, (0, 0)).unwrap();
+            assert!(p.one_to_one);
+            let covered = (p.width as f64 * 1.5).round() as u32;
+            assert!(covered <= size, "{size}: {covered}");
+            assert!(size - p.source.2 <= 2, "{size}: source {:?}", p.source);
+            assert_eq!(p.source.2, covered);
+        }
+    }
+
+    #[test]
+    fn at_scale_1_the_surface_is_the_image() {
+        let p = placement((10, 20, 800, 600), (400, 300), 1.0, (0, 0)).unwrap();
+        assert_eq!(
+            p,
+            Placement {
+                x: 210,
+                y: 170,
+                width: 400,
+                height: 300,
+                source: (0, 0, 400, 300),
+                one_to_one: true
+            }
+        );
+    }
+
+    #[test]
+    fn during_a_resize_the_old_buffer_is_shrunk_into_the_area_never_enlarged() {
+        let p = placement((0, 0, 1000, 1000), (2000, 1000), 2.0, (0, 0)).unwrap();
+        assert!(!p.one_to_one);
+        assert_eq!((p.width, p.height), (500, 250));
+        assert_eq!(p.source, (0, 0, 2000, 1000));
+        let p = placement((0, 0, 3000, 3000), (2000, 1000), 2.0, (0, 0)).unwrap();
+        assert!(p.one_to_one);
+        assert_eq!((p.width, p.height), (1000, 500));
+    }
+
+    #[test]
+    fn the_frame_offsets_the_position() {
+        let p = placement((0, 0, 400, 300), (400, 300), 1.0, (5, 30)).unwrap();
+        assert_eq!((p.x, p.y), (5, 30));
+    }
+
+    #[test]
+    fn no_buffer_no_placement() {
+        assert_eq!(placement((0, 0, 400, 300), (0, 0), 2.0, (0, 0)), None);
+    }
+}

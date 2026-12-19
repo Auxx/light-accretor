@@ -48,7 +48,9 @@ windows = { version = "0.62", features = [
 
 # The native surface of the preview areas on Wayland (Task 1 probe, Task 2).
 [target.'cfg(target_os = "linux")'.dependencies]
-wayland-client = "0.31"
+half = "2"
+# `system`: libwayland's own client, so that Qt's wl_display can be shared.
+wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [build-dependencies]
