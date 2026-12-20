@@ -1,6 +1,6 @@
 # HDR PNG prototype
 
-> Status: **In progress** (tasks 0 of 4)
+> Status: **In progress** (tasks 1 of 4)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Can start at once,
 > beside the Windows preview prototype.
 
@@ -108,4 +108,24 @@ Firefox on the HDR display, each sample against its "expected look".
 
 ## Notes
 
-Filled in during the prototype.
+### Wave 1, Task 2, 2026-12-20: done (Task 1, the owner's samples, still to do)
+
+- **The inspector:** `cd spikes/png-chunks && cargo run -q -- <file>…` prints
+  each file's chunks in file order, flags (bad CRC, duplicates, colour
+  chunks after `IDAT`, truncation, wrong case) and the claims that disagree.
+  Its only dependency is the core; the inflated `iCCP` profile comes from
+  `check::tags::read`. On Windows libvips' `bin` folder must be on `PATH`.
+- **Chunk names:** the PNG specification's are `cLLI` and `mDCV`. `cLLi` and
+  `mDCv` (as in P2) are the names of earlier drafts: the inspector decodes
+  them and flags the case.
+- **S1, S2, S7 and S14** print as `samples/README.md` describes them. Beyond
+  it:
+  - S1's ICC curves are PQ tables (1.0 = 10 000 nits).
+  - S2's are scene-linear HLG tables scaled by 0.01199, so a reader that
+    ignores the `cicp` tag would probably show it very dark (not tried).
+  - S7 has no curves but lookup tables (`A2B0`, `B2A0`), and a `gAMA` chunk
+    of 1.0, which disagrees with its `cICP` (PQ). `cICP` takes precedence,
+    so this matters only to readers that don't know it.
+- **Not seen in a real file yet:** `mDCV` and `sRGB` were checked on a
+  synthetic PNG only.
+- **Next:** Task 1; then wave 2, Task 3, in a fresh session.
