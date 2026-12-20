@@ -128,4 +128,9 @@ Firefox on the HDR display, each sample against its "expected look".
     so this matters only to readers that don't know it.
 - **Not seen in a real file yet:** `mDCV` and `sRGB` were checked on a
   synthetic PNG only.
-- **Next:** Task 1; then wave 2, Task 3, in a fresh session.
+- **Task 1 so far:** S15 (ffmpeg) and S16 (ImageMagick), made from S3 and
+  S4 at the owner's request. ffmpeg's is compliant. ImageMagick's isn't: it
+  has no `cICP`, only the source's ICC profile with its `cicp` tag, and a
+  `cHRM` with sRGB's primaries; `inspect` reads it as PQ, BT.2020 by step 2
+  of D-2.3, the Resolve repair. The owner gathers the other applications.
+- **Next:** the rest of Task 1; then wave 2, Task 3, in a fresh session.

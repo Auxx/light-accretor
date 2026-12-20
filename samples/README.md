@@ -7,6 +7,8 @@ it.
 The `#` column refers to the wanted samples (S1–S14) in the
 [libvips feasibility check plan](../docs/plans/2026-12-15-libvips-feasibility.md#task-0-sample-manifest-owner-in-parallel);
 leave it empty if a file isn't one of them.
+S15 onwards are the HDR PNGs of the
+[HDR PNG prototype](../docs/plans/2026-12-18-hdr-png-prototype.md).
 
 For gain map JPEGs, the transfer function and primaries are those of the
 **base image**; the HDR rendition comes from the gain map, not from PQ or HLG.
@@ -29,6 +31,8 @@ For gain map JPEGs, the transfer function and primaries are those of the
 | S12 | `generated/davinci-wg-pq.jxl`      | `tools/make_custom_primaries.py`     | JPEG XL, 16-bit       | HDR           | PQ                  | DaVinci Wide Gamut | Same as S4                          | S4 converted to DaVinci Wide Gamut; lossless; custom primaries; intensity target 704 nits                                     |
 | S13 | `lr/sample-large.jxl`              | Adobe Lightroom Classic 15.4.1       | JPEG XL, 16-bit       | HDR           | PQ                  | Rec.2020           | A balanced HDR image                | 7360×4912 (36 MP); lossy; intensity target 604 nits                                                                           |
 | S14 | `settings.png`                     | Lucide Icons                         | PNG, 8-bit, RGBA      | SDR           | sRGB (assumed)      | sRGB (assumed)     | An icon with transparency           | 24×24; no colour information at all                                                                                           |
+| S15 | `ffmpeg/pq.png`                    | ffmpeg 9.0.3                         | PNG, 16-bit           | HDR           | PQ                  | Rec.2020           | Same as S3                          | S3 converted. Compliant: `cICP` 9/16/0/1 and `cLLI` (MaxCLL 704, MaxFALL 17 nits)                                             |
+| S16 | `imagemagick/pq.png`               | ImageMagick 7.1.2-38                 | PNG, 16-bit           | HDR           | PQ                  | Rec.2020           | Same as S4                          | S4 converted. Non-compliant: no `cICP` chunk; an ICC v4.4 profile with a `cicp` tag, and a `cHRM` that wrongly says sRGB      |
 
 ## Generated samples
 
@@ -38,3 +42,9 @@ re-created:
 - S12: `python -I samples/tools/make_custom_primaries.py` (from the repository
   root; needs ffmpeg and the libjxl tools).
 - Rotated S10: `exiftool -n -Orientation=6 -o samples/generated/android2-rotated.jpg samples/android2.jpg`.
+
+S15 and S16 are kept in their applications' folders, since the point is what
+each application writes:
+
+- S15: `ffmpeg -i samples/lr/sample.avif -pix_fmt rgb48be -frames:v 1 -update 1 samples/ffmpeg/pq.png`.
+- S16: `magick samples/lr/sample.jxl samples/imagemagick/pq.png`.
