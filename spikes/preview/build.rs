@@ -34,20 +34,11 @@ fn main() {
 fn qt_gui_qpa_include() -> PathBuf {
     let qmake = std::env::var("QMAKE").unwrap_or_else(|_| "qmake6".into());
     let query = |key: &str| {
-        let out = Command::new(&qmake)
-            .args(["-query", key])
-            .output()
-            .expect("qmake6 not found");
+        let out = Command::new(&qmake).args(["-query", key]).output().expect("qmake6 not found");
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
-    let dir = PathBuf::from(query("QT_INSTALL_HEADERS"))
-        .join("QtGui")
-        .join(query("QT_VERSION"));
+    let dir = PathBuf::from(query("QT_INSTALL_HEADERS")).join("QtGui").join(query("QT_VERSION"));
     let header = dir.join("QtGui/qpa/qplatformnativeinterface.h");
-    assert!(
-        header.exists(),
-        "{} not found; install qt6-qtbase-private-devel (Qt's QPA headers)",
-        header.display()
-    );
+    assert!(header.exists(), "{} not found; install qt6-qtbase-private-devel (Qt's QPA headers)", header.display());
     dir
 }

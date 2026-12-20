@@ -140,11 +140,7 @@ pub fn fit(working: &Working, area_w: u32, area_h: u32) -> Result<PreviewImage> 
         pixels.extend_from_slice(c);
         pixels.push(alpha.as_ref().map_or(1.0, |a| a[i]));
     }
-    Ok(PreviewImage {
-        width,
-        height,
-        pixels,
-    })
+    Ok(PreviewImage { width, height, pixels })
 }
 
 // ---------------------------------------------------------------- gain maps
@@ -173,11 +169,8 @@ pub fn rendition_at(source: &Source, headroom: f64) -> Result<(Working, f64)> {
     } else {
         gain_map.cast(BandFormat::Uchar)?
     };
-    let (mw, mh, bands) = (
-        gain_map.get_width() as usize,
-        gain_map.get_height() as usize,
-        gain_map.get_bands() as usize,
-    );
+    let (mw, mh, bands) =
+        (gain_map.get_width() as usize, gain_map.get_height() as usize, gain_map.get_bands() as usize);
     let map = gain_map.write_to_memory();
 
     // The base image, not rotated, in scRGB (BT.709).
@@ -196,13 +189,7 @@ pub fn rendition_at(source: &Source, headroom: f64) -> Result<(Working, f64)> {
 
     let mut rgb = vips::from_floats(&hdr, w, h, 3, Interpretation::Scrgb)?;
     rgb.set_int("orientation", source.orientation())?;
-    Ok((
-        Working {
-            rgb: vips::with_interpretation(&rgb.autorot()?, Interpretation::Scrgb)?,
-            alpha: None,
-        },
-        weight,
-    ))
+    Ok((Working { rgb: vips::with_interpretation(&rgb.autorot()?, Interpretation::Scrgb)?, alpha: None }, weight))
 }
 
 // ---------------------------------------------------------------- profiles
@@ -227,10 +214,7 @@ pub fn list_profiles(folder: Option<&Path>) -> Result<(PathBuf, Vec<ProfileInfo>
     let profiles = store
         .list()
         .iter()
-        .map(|p| ProfileInfo {
-            name: p.name.clone(),
-            outputs: p.outputs.iter().map(|o| o.name.clone()).collect(),
-        })
+        .map(|p| ProfileInfo { name: p.name.clone(), outputs: p.outputs.iter().map(|o| o.name.clone()).collect() })
         .collect();
     Ok((folder, profiles))
 }
@@ -241,7 +225,10 @@ pub fn list_profiles(folder: Option<&Path>) -> Result<(PathBuf, Vec<ProfileInfo>
 pub enum Event {
     Busy(bool),
     /// A line for the status line; `error` for a failure.
-    Status { text: String, error: bool },
+    Status {
+        text: String,
+        error: bool,
+    },
     Source(Option<Description>),
     Result(Option<Description>),
     /// `latest(area)` has a new image.
@@ -282,11 +269,7 @@ impl Worker {
     }
 
     pub fn choose(&self, folder: PathBuf, profile: String, output: usize) {
-        let _ = self.tx.send(Command::Choose {
-            folder,
-            profile,
-            output,
-        });
+        let _ = self.tx.send(Command::Choose { folder, profile, output });
     }
 
     pub fn area(&self, area: usize, width: u32, height: u32) {
@@ -376,11 +359,7 @@ impl<F: Fn(Event)> State<F> {
                 Some(Command::Open(path)) => {
                     self.busy(|s| s.open(&path));
                 }
-                Some(Command::Choose {
-                    folder,
-                    profile,
-                    output,
-                }) => {
+                Some(Command::Choose { folder, profile, output }) => {
                     self.choice = Some((folder, profile, output));
                     self.busy(|s| s.make_result());
                 }
@@ -393,10 +372,7 @@ impl<F: Fn(Event)> State<F> {
         (self.emit)(Event::Busy(true));
         if let Err(e) = f(self) {
             log::error!("{e:#}");
-            (self.emit)(Event::Status {
-                text: format!("{e:#}"),
-                error: true,
-            });
+            (self.emit)(Event::Status { text: format!("{e:#}"), error: true });
         }
         self.fit_stale();
         (self.emit)(Event::Busy(false));
@@ -578,10 +554,7 @@ impl<F: Fn(Event)> State<F> {
                 }
                 Err(e) => {
                     log::error!("{} area: {e:#}", area_name(area));
-                    (self.emit)(Event::Status {
-                        text: format!("{} area: {e:#}", area_name(area)),
-                        error: true,
-                    });
+                    (self.emit)(Event::Status { text: format!("{} area: {e:#}", area_name(area)), error: true });
                 }
             }
         }
