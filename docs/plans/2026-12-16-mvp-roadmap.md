@@ -52,7 +52,7 @@ owner's approval of each plan starts it.
 | --- | --- | --- | --- |
 | [Preview prototype, Windows](2026-12-18-preview-prototype-windows.md) | `spikes/preview` with the Windows surface; its report and D-4 | Core, part 3 | Done (#19) |
 | [Preview prototype, Linux](2026-12-18-preview-prototype-linux.md) | The Linux surface in `spikes/preview`; its report, D-4 | Preview prototype, Windows | Approved |
-| [HDR PNG prototype](2026-12-18-hdr-png-prototype.md) | New HDR PNG samples, `spikes/png-chunks`, its report | Core, part 3 | Approved |
+| [HDR PNG prototype](2026-12-18-hdr-png-prototype.md) | New HDR PNG samples, `spikes/png-chunks`, its report | Core, part 3 | In progress (tasks 0 of 4) |
 
 **Part F, later steps (not planned yet).** Each step starts with its
 requirement files, which the owner reviews before its plans are written.
