@@ -1,0 +1,19 @@
+[package]
+name = "png-chunks"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Prototype: lists the chunks of PNG files with their decoded colour information, and where they disagree"
+
+# Not part of the product's workspace.
+[workspace]
+
+[dependencies]
+light-accretor = { path = "../.." }
+
+# Pixel work is far too slow unoptimised, as in the core.
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 2

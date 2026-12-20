@@ -3,5 +3,6 @@
 /third_party/libvips/
 /spikes/libvips-check/out/
 /spikes/libvips-check/target/
+/spikes/png-chunks/target/
 # Results of the test CLI (README, "The test CLI").
 /out/
