@@ -101,24 +101,25 @@ problems in [libvips-issues.md](prototype/libvips-issues.md).
 
 ### Linux (Wayland, KDE Plasma)
 
+Settled by the [Linux preview prototype](prototype/preview-linux-report.md)
+(D-4):
+
 - The image preview is a **`wl_subsurface` under the Qt window**, in
   **synchronised mode** so that it resizes with the parent.
-- The subsurface is tagged with **`wp_color_management_v1`** (an image
-  description for the image's colour space: its transfer function, sRGB, PQ
-  or HLG, and its primaries, see section 2). KWin supports the final
-  protocol since Plasma 6.3.
-- **[verify]** Which primaries KWin accepts: the named ones (sRGB, Adobe RGB,
-  Display P3, BT.2020), custom primaries (`set_primaries`), and ICC-based
-  image descriptions. If custom primaries aren't accepted, the preview
-  converts the image to primaries that are.
+- The subsurface is tagged with **`wp_color_management_v1`**. Every image is
+  converted to linear scRGB, as on Windows, and described by parameters with
+  **its own peak**: without one, KWin clamps it at SDR white. KWin supports
+  the final protocol since Plasma 6.3.
+- KWin accepts named primaries (sRGB, Adobe RGB, Display P3, BT.2020 and
+  others) and custom ones, but no ICC profiles. The preview only needs
+  sRGB's, with values outside 0–1.
 - When the layout changes, the subsurface is moved **in the same commit as
   the parent**; otherwise it lags behind or tears during resizes.
 - Kinoteka's Linux prototype already proved a colour-managed video subsurface
   under a Qt Quick window on KDE. Its findings apply here
   (`../kinoteka/docs/prototype/linux-prototype-report.md`).
-- **[verify]** Which buffer path to use for a still image: `wl_shm` with a
-  16-bit or FP16 format (if KWin advertises one), or a GPU buffer (Vulkan or
-  EGL/dmabuf).
+- The buffers are **`wl_shm` in FP16** (`Abgr16161616f`); no GPU buffer is
+  needed.
 
 ### Windows 11
 

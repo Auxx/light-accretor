@@ -1,6 +1,6 @@
 # Preview prototype, Linux
 
-> Status: **Approved** (owner, 2026-12-18)
+> Status: **Done** (#20)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Starts when the
 > [Windows preview prototype](2026-12-18-preview-prototype-windows.md) is
 > merged.
@@ -133,4 +133,185 @@ started by the owner's approval of this plan. It settles the Linux
 
 ## Notes
 
-Filled in during the prototype.
+### Wave 1 (Task 1), 2026-12-19: done
+
+- **Dependencies** (the owner's choice, 2026-12-19): the Rust crates
+  `wayland-client` 0.31 and `wayland-protocols` 0.32 (`client`, `staging`),
+  Linux only, rather than C glue from `wayland-scanner` as in Kinoteka.
+  `wayland-protocols` 0.32.13 has color-management-v1 at version 3.
+- **The probe has its own package**, `spikes/preview/probe/`, which builds
+  `src/bin/wayland-probe.rs`: the preview's `build.rs` links the cxx-qt
+  library into every binary of its package, and that library needs
+  `bridge.rs`. The preview's `Cargo.toml` sets `autobins = false`. Run it
+  with `cd spikes/preview/probe && cargo run -q`.
+- **The machine:** two HKC S2741LM, 3840×2160 at 160 Hz, scale 2
+  (DP-2, DP-3); KWin's `wl_compositor` v6, `wp_color_manager_v1` v3
+  (sends only `ready2`), `wp_viewporter`, `wp_fractional_scale_manager_v1`,
+  `wp_single_pixel_buffer_manager_v1`, `zwp_linux_dmabuf_v1` v6,
+  `wp_color_representation_manager_v1`, `kde_external_brightness_v1`.
+- **L1:** `wl_shm` offers `Abgr16161616f`, `Xbgr16161616f`,
+  `Abgr16161616`, `Xbgr16161616` and the 10-bit formats. A still image
+  needs no GPU context: Task 2 uses `wl_shm` with `Abgr16161616f`.
+- **L2:** features `parametric`, `set_primaries`, `set_luminances`,
+  `set_mastering_display_primaries`, `extended_target_volume`,
+  `windows_scrgb`, `windows_bt2100`; `create_windows_scrgb` is ready. Task 2
+  tags every image as Windows scRGB, the same buffer as on Windows.
+- **L3** (only needed if L2 changes): named primaries sRGB, PAL-M, PAL,
+  NTSC, generic film, BT.2020, CIE XYZ, DCI-P3, Display P3, Adobe RGB;
+  custom primaries accepted; no ICC (`icc_v2_v4` absent). Transfer
+  functions gamma 2.2, PQ, `ext_linear`, BT.1886, HLG,
+  `compound_power_2_4` (the sRGB curve; the deprecated `srgb` isn't
+  offered). Every parametric description tried was ready: `ext_linear`
+  with sRGB primaries (with and without a BT.2020 mastering volume), PQ and
+  HLG with BT.2020, gamma 2.2 with Display P3, `compound_power_2_4` with
+  Adobe RGB, gamma 2.2 with custom (Adobe RGB) primaries.
+- **L4, HDR on:** each output's description: BT.2020 primaries, gamma 2.2,
+  luminances 0–1405 nits with reference (SDR white) 203 nits on DP-2 and
+  204 on DP-3; target primaries close to Display P3, target luminance
+  0.005–1405 nits, max CLL 1405, max FALL 911. A surface that isn't mapped
+  gets the default (sRGB, gamma 2.2, 0.2–80 nits, reference 80), so Task 3
+  reads the feedback of the mapped subsurface.
+- **L4, HDR off** (DP-3 only, DP-2 still on): DP-3's description becomes
+  sRGB primaries, gamma 2.2, luminances 0.01–200 nits with reference
+  (SDR white) 200 nits, target primaries sRGB, target 0.01–200 nits, max
+  CLL and FALL 200: the headroom is 1. DP-2's is unchanged. The manager's
+  features, transfer functions and primaries don't change, and every
+  description tried is still ready. With HDR off KWin's target gamut is
+  sRGB, not the panel's: for L7 (Display P3 and BT.2020 sources on an SDR
+  display) Task 4 checks whether KWin maps wide-gamut pixels into it or
+  clips them, and whether Plasma's colour profile setting changes this.
+
+### Wave 2 (Task 2), 2026-12-19: done
+
+- **The surfaces** (`src/linux/surface.rs`, the same interface as
+  Windows' `Surfaces`): Qt gives only the `wl_display` and the window's
+  `wl_surface`, through the QPA native interface (`cpp/helpers.cpp`;
+  `build.rs` adds QtGui's QPA include folder on Linux). Everything else is
+  ours, on our own event queue: per area a `wl_surface`, a `wl_subsurface`,
+  an empty input region, a `wp_viewport` and a colour-management surface.
+  wayland-client's feature is `system` (it switches on
+  `wayland-backend/client_system`).
+- **L1:** `wl_shm` `Abgr16161616f` works without a GPU context: one buffer
+  per image, filled by `brightness::to_display`, then f16, alpha 1; each
+  is destroyed on `wl_buffer.release`.
+- **L2:** every surface is tagged with `create_windows_scrgb`, perceptual
+  intent; KWin raised no protocol error in any run. L3 wasn't needed.
+- **Scale:** the owner's displays run at a fractional scale: the window's
+  device pixel ratio is 1.4917 (179/120), while `Screen.devicePixelRatio`
+  gives the integer `wl_output` scale 2. `Main.qml` now uses the window's
+  ratio (`mainWindow.devicePixelRatio`), and reports again when it
+  changes; Windows gets the same value as before. The buffer is in device
+  pixels, the viewport's destination the logical size rounded down, and
+  the source is cropped to the device pixels it covers (at most about one
+  pixel per edge), so the image is 1:1. _(My call, by the implementer.)_
+  Every run so far was at this ratio; 100 % is for Task 4.
+- **L6:** synchronised mode. After each `set_area` and `show` our surfaces
+  commit and `QQuickWindow::update()` makes Qt commit the parent; in
+  `WAYLAND_DEBUG` our position, destination and commit come before Qt's
+  parent commit in every step of a scripted resize. While the window
+  resizes the old image is stretched; about 150 ms after the last step it
+  refits 1:1, as on Windows. `PREVIEW_SUBSURFACE=desync` switches to
+  desynchronised mode for comparison.
+- **L9:** the right-click menu is an `xdg_popup` (`get_popup` with a
+  grab), drawn on top, but scripted runs couldn't open it over the image
+  (no input serial without focus): the owner's right-click in Task 4.
+  Shutdown (`PREVIEW_CLOSE_TEST`): `onClosing` → `shutdown()` destroys the
+  colour-management surfaces, viewports, subsurfaces, surfaces, buffers and
+  globals before Qt's `xdg_toplevel` and `wl_surface`; exit code 0.
+  `--quit-after` skips this path (`process::exit`). If Qt recreates the
+  window's `wl_surface` (hide, then show) ours aren't recreated: not
+  handled in the prototype.
+- **Testing aids** (Linux, by environment variable): `PREVIEW_RESIZE_TEST`
+  (30 steps of a scripted resize), `PREVIEW_CLOSE_TEST=<seconds>`,
+  `PREVIEW_MENU_TEST`.
+- **Running** needs `LD_LIBRARY_PATH=third_party/libvips/linux-x86_64/lib`:
+  with the system's libvips 8.18 the preview crashes in `CICP2scRGB`.
+- **The display values** are a placeholder (SDR white 203 nits, peak 1000
+  nits) until Task 3.
+- **Next:** wave 3, Task 3 (`src/linux/display.rs`: the values from the
+  mapped subsurface's preferred image description, redraw on change, gain
+  map headroom), then Task 4 with the owner, in a fresh session. Task 4's
+  list so far: 100 % and 150 % scale, a drag-resize by hand, moving between
+  displays, the right-click menu over the image, HDR off on one display
+  (L7: KWin's SDR target gamut is sRGB, see wave 1).
+
+### Wave 3, Task 3, 2026-12-19: done (Task 4 still to do)
+
+- **The values** (`src/linux/display.rs`): the feedback of the parent's
+  `wl_surface` (Qt's top-level, always mapped), not a subsurface's: it gave
+  the output's description at once. `get_preferred` → `ready2` →
+  `get_information`; the peak is the target maximum luminance, else the
+  maximum; the headroom is peak / reference, at least 1.
+- **L5, the scale** _(My call.)_: the surfaces are Windows scRGB, whose
+  reference white the protocol tells a compositor to take as 2.5375
+  (203 nits) and map to the output's SDR white. So the working image's 1.0
+  goes into the buffer as 2.5375 whatever Plasma's SDR brightness is;
+  Plasma's SDR white level only sets the headroom. `brightness.rs` is
+  unchanged: Linux gives it SDR white 203, peak 203 × headroom, HDR on.
+  Task 4 checks it: at two SDR brightness settings the preview's SDR white
+  must match the desktop's.
+- **Events:** nothing dispatches our queue by itself, so a thread asks the
+  GUI thread to dispatch it every 250 ms (`display_polled`).
+- **L4, measured on DP-3:** reference 204 nits, 0–1405, target max 1405,
+  max CLL 1405, max FALL 911: headroom 6.887. Changing DP-3's SDR
+  brightness to 150 with `kscreen-doctor` sent `preferred_changed2` within
+  250 ms (reference 150, headroom 9.367); the images were redrawn and
+  `samples/android.jpg` (a gain map JPEG, L8) rendered again at 9.37×;
+  restored to 204, which came back as an event too.
+- **For Task 4**, added to wave 2's list: the window on DP-2 and moved
+  between displays (does `preferred_changed2` arrive?); HDR off (headroom
+  1, scale still 2.5375: is SDR white right?); the scale check above.
+
+### Wave 3, Task 4, 2026-12-21: done
+
+- **L5, the owner's first check: failed.** Every HDR sample had blown-out
+  highlights, in the preview and in Chrome 157 alike; mpv 0.41 showed them
+  right on the same display.
+- **The cause** (KWin 6.8.4's source, `glshader.cpp`,
+  `colormanagement.glsl`): KWin takes the reference white as the maximum of
+  a description that declares none, and clamps everything above it.
+  `create_windows_scrgb` declares none and has no way to. Chrome declares
+  its reference, 204 nits, as max CLL, with the same effect (also reported
+  as brave/brave-browser#61967; the owner names Chromium issues 577131189
+  and 475549558). mpv declares the display's peak, 1405 nits.
+- **The fix** (`src/linux/surface.rs`; replaces wave 2's L2): the same
+  scRGB buffer, described by parameters (`ext_linear`, sRGB primaries, 0–80
+  nits with reference 203, BT.2020 mastering primaries), with the image's
+  own peak as mastering maximum and max CLL. KWin accepts it. Three unit
+  tests, red before the fix. With HDR on the owner confirmed that it
+  matches mpv.
+  `PREVIEW_TAG=windows-scrgb` brings the old tag back, to compare. Above
+  the display's peak KWin now tone-maps, which MVP area 7 leaves to the
+  compositor.
+- **The comparison is with mpv** (owner decision), not a browser: Chrome can't be the
+  reference on Linux for now, and Firefox 162 tagged no surface. mpv
+  doesn't apply gain maps, so S5 is compared with S3 (the same photo).
+- **The check page** (`light-accretor-cli check`, Linux, release): 275
+  results, 0 failed.
+- **L10** (S13, release build, area 1026×1031 device px, an "HDR AVIF"
+  output: 2000 px, HLG). Measured before the fix; three runs after it gave
+  1.5–1.7 s and 0.22–0.24 s:
+  - From opening the file to both images shown: about 1.54 s (the result
+    1.1 s, fits 170–175 and 84–87 ms).
+  - After a scripted resize (to 579×673): both refitted about 0.22 s after
+    the last step (the 150 ms wait included; fits 54–57 and 26–27 ms).
+  - Peak resident memory 2.3–2.6 GB. Once shown it stays at 1.4–2.0 GB
+    (Windows: 565 MB), with the core's two malloc arenas. With
+    `MALLOC_TRIM_THRESHOLD_=1048576` it was 0.71 GB (one run), so most of
+    it is freed memory that glibc keeps: REQ-PREV should consider
+    `malloc_trim` after an image is shown.
+- **L8, the cost** (release, headroom 6.89×, weight 1.000): S8's rendition
+  135 ms and its 1600 px result's 71 ms; S5's 19 and 13 ms.
+- **Written:** the report, D-4.7 to D-4.10, the brief's §3 Linux,
+  the MVP's criterion 4, status and risk, the roadmap's gate.
+- **The owner's second round:** correct with HDR on, with HDR off, at
+  several SDR brightness settings, and when resizing by hand. S12 looks
+  different in mpv because mpv reads custom primaries as BT.2020; the
+  preview is right (the numbers are in the report).
+- **The right-click menu opened under the window:** Qt anchors it to its
+  parent item on Wayland. Fixed in `qml/Main.qml` with a 1×1 parent at the
+  click; `PREVIEW_MENU_TEST` shows KWin placing it there.
+- **The owner's last checks:** the right-click after the fix and 100 %
+  scaling are correct. The report is final.
+- **Not run on Windows:** `qml/Main.qml` and `cpp/helpers.cpp` are shared,
+  and the menu's new parent was only tried on Linux.

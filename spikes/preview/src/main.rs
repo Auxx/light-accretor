@@ -7,6 +7,8 @@
 mod bridge;
 mod brightness;
 mod images;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod windows;
 
@@ -91,11 +93,7 @@ fn run() -> i32 {
     }
     // The style needs a C++ helper: QT_QUICK_CONTROLS_STYLE set from Rust
     // doesn't reach Qt on Windows.
-    bridge::qobject::preview_set_quick_style(&QString::from(if cfg!(windows) {
-        "FluentWinUI3"
-    } else {
-        "Fusion"
-    }));
+    bridge::qobject::preview_set_quick_style(&QString::from(if cfg!(windows) { "FluentWinUI3" } else { "Fusion" }));
     let mut engine = QQmlApplicationEngine::new();
     if let Some(engine) = engine.as_mut() {
         engine.load(&QUrl::from(MAIN_QML));

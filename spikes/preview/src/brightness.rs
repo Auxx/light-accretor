@@ -19,20 +19,13 @@ pub struct DisplayValues {
 
 impl DisplayValues {
     /// Before anything is known: an SDR display with SDR white at 80 nits.
-    pub const SDR: DisplayValues = DisplayValues {
-        sdr_white_nits: SCRGB_WHITE_NITS,
-        peak_nits: SCRGB_WHITE_NITS,
-        hdr: false,
-    };
+    pub const SDR: DisplayValues =
+        DisplayValues { sdr_white_nits: SCRGB_WHITE_NITS, peak_nits: SCRGB_WHITE_NITS, hdr: false };
 
     /// How many times brighter than SDR white the display can go: peak / SDR
     /// white, 1.0 when HDR is off (the display has no room above SDR white).
     pub fn headroom(&self) -> f64 {
-        if self.hdr && self.sdr_white_nits > 0.0 {
-            (self.peak_nits / self.sdr_white_nits).max(1.0)
-        } else {
-            1.0
-        }
+        if self.hdr && self.sdr_white_nits > 0.0 { (self.peak_nits / self.sdr_white_nits).max(1.0) } else { 1.0 }
     }
 
     /// The factor from working values to scRGB values (W4): SDR white / 80
@@ -40,11 +33,7 @@ impl DisplayValues {
     /// the display's SDR white, so the factor is 1 (not verified with HDR off
     /// yet: Task 4).
     pub fn scrgb_scale(&self) -> f32 {
-        if self.hdr {
-            (self.sdr_white_nits / SCRGB_WHITE_NITS) as f32
-        } else {
-            1.0
-        }
+        if self.hdr { (self.sdr_white_nits / SCRGB_WHITE_NITS) as f32 } else { 1.0 }
     }
 }
 

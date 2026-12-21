@@ -139,14 +139,7 @@ impl Surfaces {
                 output: String::new(),
             });
         }
-        Ok(Surfaces {
-            device,
-            context,
-            factory,
-            watcher,
-            display,
-            areas,
-        })
+        Ok(Surfaces { device, context, factory, watcher, display, areas })
     }
 
     /// The display values now in use.
@@ -313,10 +306,8 @@ impl Surface {
                 .context("CreateSwapChainForHwnd")?;
             let _ = factory.MakeWindowAssociation(self.hwnd, DXGI_MWA_NO_ALT_ENTER);
             let sc: IDXGISwapChain3 = sc1.cast().context("IDXGISwapChain3")?;
-            let support = |cs| {
-                sc.CheckColorSpaceSupport(cs)
-                    .map_or_else(|e| format!("error {e}"), |f| format!("{f:#x}"))
-            };
+            let support =
+                |cs| sc.CheckColorSpaceSupport(cs).map_or_else(|e| format!("error {e}"), |f| format!("{f:#x}"));
             log::info!(
                 "surface {}: swapchain {}×{} R16G16B16A16_FLOAT, flip discard, {BUFFERS} buffers; \
                  CheckColorSpaceSupport scRGB (G10 P709) {}, HDR10 (G2084 P2020) {}, sRGB (G22 P709) {}",
@@ -349,9 +340,7 @@ impl Surface {
         if bw == 0 || bh == 0 {
             return;
         }
-        let scale = (aw.max(1) as f64 / bw as f64)
-            .min(ah.max(1) as f64 / bh as f64)
-            .min(1.0);
+        let scale = (aw.max(1) as f64 / bw as f64).min(ah.max(1) as f64 / bh as f64).min(1.0);
         let w = ((bw as f64 * scale).round() as i32).max(1);
         let h = ((bh as f64 * scale).round() as i32).max(1);
         let rect = (ax + (aw - w) / 2, ay + (ah - h) / 2, w, h);
@@ -373,11 +362,7 @@ impl Surface {
         );
         // SAFETY: our own window.
         unsafe {
-            let flags = if first {
-                SWP_NOACTIVATE | SWP_SHOWWINDOW
-            } else {
-                SWP_NOACTIVATE
-            };
+            let flags = if first { SWP_NOACTIVATE | SWP_SHOWWINDOW } else { SWP_NOACTIVATE };
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOP), rect.0, rect.1, w, h, flags);
         }
     }
@@ -390,11 +375,7 @@ impl Surface {
         };
         // SAFETY: COM calls on a live swapchain.
         let text = unsafe {
-            match sc
-                .GetContainingOutput()
-                .and_then(|o| o.cast::<IDXGIOutput6>())
-                .and_then(|o| o.GetDesc1())
-            {
+            match sc.GetContainingOutput().and_then(|o| o.cast::<IDXGIOutput6>()).and_then(|o| o.GetDesc1()) {
                 Ok(d) => format!(
                     "{}: colour space {}, {} bit, luminance {:.1}–{:.0} nits (full frame {:.0})",
                     wide(&d.DeviceName),

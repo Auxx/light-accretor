@@ -108,17 +108,10 @@ pub fn read(window: HWND) -> Result<Reading> {
         };
         // A testing aid: pretend the SDR brightness slider is elsewhere, to see
         // gain map JPEGs at other headrooms without touching Settings.
-        if let Some(n) = std::env::var("PREVIEW_SDR_WHITE_NITS")
-            .ok()
-            .and_then(|v| v.parse::<f64>().ok())
-        {
+        if let Some(n) = std::env::var("PREVIEW_SDR_WHITE_NITS").ok().and_then(|v| v.parse::<f64>().ok()) {
             sdr_white_nits = n;
         }
-        let values = DisplayValues {
-            sdr_white_nits,
-            peak_nits: peak,
-            hdr,
-        };
+        let values = DisplayValues { sdr_white_nits, peak_nits: peak, hdr };
         let sources = format!(
             "{device} | SDR white level {} [DisplayConfigGetDeviceInfo GET_SDR_WHITE_LEVEL] | peak {peak:.0} nits (min {min_nits:.2}), \
              {} [IDXGIOutput6::GetDesc1: MaxLuminance, ColorSpace {}] | {} [GET_ADVANCED_COLOR_INFO] | {} [WinRT AdvancedColorInfo] \
@@ -411,12 +404,7 @@ impl Watcher {
              WM_DWMCOLORIZATIONCOLORCHANGED, WM_DEVICECHANGE, a change of monitor on WM_WINDOWPOSCHANGED, the WinRT event, and \
              a {POLL_MS} ms poll"
         );
-        Ok(Watcher {
-            window,
-            inner,
-            winrt,
-            _queue: queue.ok(),
-        })
+        Ok(Watcher { window, inner, winrt, _queue: queue.ok() })
     }
 }
 
@@ -447,21 +435,14 @@ unsafe extern "system" fn subclass_proc(
     // the subclass.
     let inner = unsafe { &*(data as *const Inner) };
     let event = match msg {
-        WM_DISPLAYCHANGE => Some(format!(
-            "WM_DISPLAYCHANGE ({} bit, {}×{})",
-            wparam.0,
-            lparam.0 & 0xFFFF,
-            (lparam.0 >> 16) & 0xFFFF
-        )),
+        WM_DISPLAYCHANGE => {
+            Some(format!("WM_DISPLAYCHANGE ({} bit, {}×{})", wparam.0, lparam.0 & 0xFFFF, (lparam.0 >> 16) & 0xFFFF))
+        }
         WM_SETTINGCHANGE => {
             // For a named setting `wParam` is 0 and `lParam` the name.
             let name = if wparam.0 == 0 && lparam.0 != 0 {
                 // SAFETY: the system passes a NUL-terminated string.
-                unsafe {
-                    ::windows::core::PCWSTR(lparam.0 as *const u16)
-                        .to_string()
-                        .unwrap_or_default()
-                }
+                unsafe { ::windows::core::PCWSTR(lparam.0 as *const u16).to_string().unwrap_or_default() }
             } else {
                 String::new()
             };
@@ -524,11 +505,7 @@ fn check(hwnd: HWND, inner: &Inner, poll: bool) {
         return;
     }
     inner.last.replace(Some(reading.values));
-    let why = if events.is_empty() {
-        "the poll alone (no event came before)".to_string()
-    } else {
-        events.join(", ")
-    };
+    let why = if events.is_empty() { "the poll alone (no event came before)".to_string() } else { events.join(", ") };
     log::info!("display: changed, found by {why}");
     (inner.notify)(why, reading);
 }

@@ -1,0 +1,21 @@
+[package]
+name = "wayland-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Prototype: what the Wayland compositor offers for the preview (Linux preview, Task 1)"
+
+# Its own package: the preview's build.rs links the cxx-qt library, which
+# needs the preview's bridge, into every binary of that package.
+[workspace]
+
+[[bin]]
+name = "wayland-probe"
+path = "../src/bin/wayland-probe.rs"
+
+[dependencies]
+anyhow = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
