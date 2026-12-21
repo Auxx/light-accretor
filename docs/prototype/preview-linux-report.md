@@ -1,7 +1,6 @@
 # Preview Prototype Report, Linux
 
-> Status: **Draft** (2026-12-21): two of the owner's checks are still open
-> ([Task 4](#task-4-the-owners-checks-and-the-measurements)). Plan:
+> Status: **Done** (2026-12-21). Plan:
 > [`2026-12-18-preview-prototype-linux.md`](../plans/2026-12-18-preview-prototype-linux.md).
 
 This report answers the plan's questions about how the **preview** is drawn
@@ -109,8 +108,8 @@ it changes. S8 and its result have weight 1.000 at 6.9×.
   of its **parent item** (`QQuickPopupWindow::parentControlGeometry`,
   `QWaylandXdgSurface::createPositioner`). With the whole area as the
   parent, the owner's right-click opened it under the window. The parent is
-  now a 1×1 item moved to the click; in a scripted run KWin places the menu
-  there.
+  now a 1×1 item moved to the click, and the menu opens at the pointer (the
+  owner).
 - Not handled: Qt recreating the window's `wl_surface` (hide, then show).
 
 ### L10 Cost?
@@ -208,8 +207,8 @@ converted to DaVinci Wide Gamut, so they should look the same as S6 and S4.
 | SDR brightness settings | SDR white is correct (the owner; the log shows 50 to 370 nits) |
 | HDR off | Correct (the owner) |
 | Resizing by hand | Correct (the owner) |
-| The menu above the image | Failed, then fixed (L9). **Open:** the owner's right-click after the fix |
-| 100 % scaling | **Open** (149 % and 150 %: 1:1 in the log; at 100 % only a unit test) |
+| The menu above the image | Failed, then fixed (L9); correct after the fix (the owner) |
+| 100 % scaling | Correct (the owner); 149 % and 150 % are 1:1 in the log |
 
 The CLI's `check` ran on this machine too: 275 results, 0 failed.
 

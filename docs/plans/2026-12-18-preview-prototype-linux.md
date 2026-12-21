@@ -262,7 +262,7 @@ started by the owner's approval of this plan. It settles the Linux
   between displays (does `preferred_changed2` arrive?); HDR off (headroom
   1, scale still 2.5375: is SDR white right?); the scale check above.
 
-### Wave 3, Task 4, 2026-12-21: measured, the report drafted; checks open
+### Wave 3, Task 4, 2026-12-21: done
 
 - **L5, the owner's first check: failed.** Every HDR sample had blown-out
   highlights, in the preview and in Chrome 157 alike; mpv 0.41 showed them
@@ -302,7 +302,7 @@ started by the owner's approval of this plan. It settles the Linux
     `malloc_trim` after an image is shown.
 - **L8, the cost** (release, headroom 6.89×, weight 1.000): S8's rendition
   135 ms and its 1600 px result's 71 ms; S5's 19 and 13 ms.
-- **Written:** the report (draft), D-4.7 to D-4.10, the brief's §3 Linux,
+- **Written:** the report, D-4.7 to D-4.10, the brief's §3 Linux,
   the MVP's criterion 4, status and risk, the roadmap's gate.
 - **The owner's second round:** correct with HDR on, with HDR off, at
   several SDR brightness settings, and when resizing by hand. S12 looks
@@ -311,5 +311,7 @@ started by the owner's approval of this plan. It settles the Linux
 - **The right-click menu opened under the window:** Qt anchors it to its
   parent item on Wayland. Fixed in `qml/Main.qml` with a 1×1 parent at the
   click; `PREVIEW_MENU_TEST` shows KWin placing it there.
-- **Still open, with the owner:** a right-click after the fix, and 100 %
-  scaling. Task 4 is done, and the report final, once they are.
+- **The owner's last checks:** the right-click after the fix and 100 %
+  scaling are correct. The report is final.
+- **Not run on Windows:** `qml/Main.qml` and `cpp/helpers.cpp` are shared,
+  and the menu's new parent was only tried on Linux.
