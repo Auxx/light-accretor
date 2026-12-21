@@ -261,3 +261,51 @@ started by the owner's approval of this plan. It settles the Linux
 - **For Task 4**, added to wave 2's list: the window on DP-2 and moved
   between displays (does `preferred_changed2` arrive?); HDR off (headroom
   1, scale still 2.5375: is SDR white right?); the scale check above.
+
+### Wave 3, Task 4, 2026-12-21: measured, the report drafted; checks open
+
+- **L5, the owner's first check: failed.** Every HDR sample had blown-out
+  highlights, in the preview and in Chrome 157 alike; mpv 0.41 showed them
+  right on the same display.
+- **The cause** (KWin 6.8.4's source, `glshader.cpp`,
+  `colormanagement.glsl`): KWin takes the reference white as the maximum of
+  a description that declares none, and clamps everything above it.
+  `create_windows_scrgb` declares none and has no way to. Chrome declares
+  its reference, 204 nits, as max CLL, with the same effect (also reported
+  as brave/brave-browser#61967; the owner names Chromium issues 577131189
+  and 475549558). mpv declares the display's peak, 1405 nits.
+- **The fix** (`src/linux/surface.rs`; replaces wave 2's L2): the same
+  scRGB buffer, described by parameters (`ext_linear`, sRGB primaries, 0–80
+  nits with reference 203, BT.2020 mastering primaries), with the image's
+  own peak as mastering maximum and max CLL. KWin accepts it. Three unit
+  tests, red before the fix. With HDR on the owner confirmed that it
+  matches mpv.
+  `PREVIEW_TAG=windows-scrgb` brings the old tag back, to compare. Above
+  the display's peak KWin now tone-maps, which MVP area 7 leaves to the
+  compositor.
+- **The comparison is with mpv** (owner decision), not a browser: Chrome can't be the
+  reference on Linux for now, and Firefox 162 tagged no surface. mpv
+  doesn't apply gain maps, so S5 is compared with S3 (the same photo).
+- **The check page** (`light-accretor-cli check`, Linux, release): 275
+  results, 0 failed.
+- **L10** (S13, release build, area 1026×1031 device px, an "HDR AVIF"
+  output: 2000 px, HLG). Measured before the fix; three runs after it gave
+  1.5–1.7 s and 0.22–0.24 s:
+  - From opening the file to both images shown: about 1.54 s (the result
+    1.1 s, fits 170–175 and 84–87 ms).
+  - After a scripted resize (to 579×673): both refitted about 0.22 s after
+    the last step (the 150 ms wait included; fits 54–57 and 26–27 ms).
+  - Peak resident memory 2.3–2.6 GB. Once shown it stays at 1.4–2.0 GB
+    (Windows: 565 MB), with the core's two malloc arenas. With
+    `MALLOC_TRIM_THRESHOLD_=1048576` it was 0.71 GB (one run), so most of
+    it is freed memory that glibc keeps: REQ-PREV should consider
+    `malloc_trim` after an image is shown.
+- **L8, the cost** (release, headroom 6.89×, weight 1.000): S8's rendition
+  135 ms and its 1600 px result's 71 ms; S5's 19 and 13 ms.
+- **Written:** the report (draft), D-4.7 to D-4.10, the brief's §3 Linux,
+  the MVP's criterion 4, status and risk, the roadmap's gate.
+- **Still open, with the owner** (the report's table "What was checked"):
+  HDR off (S6, S11, S12 and an HDR sample), SDR white against the desktop's
+  at two SDR brightness settings, a resize by hand, the menu above the
+  image, 100 % scaling, and S4, S5, S6, S11–S13 with HDR on. Task 4 is done,
+  and the report final, once they are.

@@ -76,9 +76,9 @@ Consequences:
 3. The owner opens those results in a current browser on an HDR display and
    an SDR display and they look as the sample's "expected look" says.
    _(My call.)_
-4. The owner compares the preview with the same results in the browser on
-   both platforms, on an HDR and an SDR display, and they match.
-   _(My call.)_
+4. The owner compares the preview with the same results in Chrome on
+   Windows and in mpv on Linux, on an HDR and an SDR display, and they
+   match. (mpv on Linux: owner decision, 2026-12-21, D-4.10.)
 5. A release is cut with the release tool, as in Kinoteka, and the PR checks
    pass on `master`. _(My call.)_
 
@@ -406,7 +406,7 @@ _(My call for the split.)_
 | 4. Metadata | In progress | Core part 3 done: the **metadata** presets (Keep all, Keep all but GPS, Remove all) in every format, with IPTC in JPEG only and the Photoshop block cut down to IPTC; no EXIF or Photoshop thumbnails, no stale gain map, container or HDR descriptions in XMP, EXIF `ColorSpace` from the result's primaries; every result upright; the **DPI** setting and the source's DPI read from `pHYs`, EXIF or JFIF in every format; XMP kept in gain map JPEGs and read from gain map JPEG sources (REQ-META-001 to 008), with the core's own XMP editor and EXIF, Photoshop and JPEG segment readers. Checked by `tests/metadata.rs` and the `check` section **Metadata**; `inspect` prints the DPI the core reads. Owner decisions on 2026-12-16 and 17 adapted REQ-META-004, 006 and 008 to what libvips and libultrahdr write. The owner's check of the metadata results passed (2026-12-17). The settings reach the UI with profiles (steps 4 and 5) |
 | 5. Profiles | In progress | The core and the CLI done ([Profiles](../plans/2026-12-17-profiles.md)): profiles with their outputs created, changed, duplicated and deleted, each output keeping only the settings the user set, every problem of a profile listed (REQ-PROF-001 to 005); profiles saved as they change to TOML files in the per-user configuration folder, with files that can't be read reported and left alone; output names and file name patterns checked by their rules (AC-BATCH-002.3). The CLI's `profile` lists, shows, saves, renames, duplicates and deletes profiles (REQ-CLI-006). Checked by `tests/profiles.rs`, `tests/cli.rs` and the unit tests of `src/profile/model.rs` and `src/settings.rs`. Running a profile on a batch (AC-PROF-001.1) done with Batches. The UI with step 5 |
 | 6. Batches and results | In progress | The core and the CLI done ([Batches](../plans/2026-12-17-batches.md)): source images added as files or folders, in natural order, with duplicates ignored and unsupported files skipped or reported; results named by the output's pattern and placed in its folder; the checks before a run (empty batch, invalid outputs, results that would collide or overwrite a source image, results that already exist) find every problem before anything is written; the run writes every output for every source image with progress, can be cancelled, carries on past failures and ends with a summary (REQ-BATCH-001 to 007). The CLI's `run` runs a saved profile on a batch, Ctrl+C cancels it, and `convert` honours the output's pattern and adds folders as batches do (REQ-CLI-007, REQ-CLI-001, REQ-CLI-003). Checked by `tests/batches.rs`, `tests/cli.rs` and the unit tests of `src/batch/naming.rs`; the checks on 1500 results took 0.69 s (AC-BATCH-004.6). The UI with step 5 |
-| 7. Preview | Not started | The Windows prototype is done ([report](../prototype/preview-windows-report.md), D-4); waits for the Linux and HDR PNG prototypes |
+| 7. Preview | Not started | The Windows prototype is done ([report](../prototype/preview-windows-report.md), D-4). The Linux prototype matches mpv with HDR on ([report](../prototype/preview-linux-report.md)); some of the owner's checks are open, HDR off among them. Waits for them and for the HDR PNG prototype |
 | 8. Main window | Not started | |
 | 9. Packages | Not started | |
 | 10. CI and releases | In progress | [REQ-REL](../requirements/releases.md) written. Done: PR checks on Windows and Linux (`checks.yml`) with the title check, fmt, Clippy, tests, the libvips smoke test, the version check and the pin check; libvips pinned in `third_party/libvips.toml`, fetched on Windows, built from source and cached on Linux (REQ-REL-001 to REQ-REL-005). The conversion tests (AC-REL-001.4) run with `cargo test` since core part 1 (`tests/formats.rs`, `tests/sizing.rs`, `tests/hdr/`, `tests/cli.rs`, which runs the CLI's `check`). Not started: release build, release tool, tagging (REQ-REL-006 to REQ-REL-008) |
@@ -417,13 +417,14 @@ Update this section in the same change that implements any part of the MVP.
 
 ## Risks
 
-- **The preview's platform paths are unproven for still images.** Windows
-  is settled by its prototype (D-4: a child HWND with an FP16 scRGB
-  swapchain, checked against Chrome by the owner on 2026-12-18). The
-  buffer path on Linux (`wl_shm` with a 16-bit or FP16 format, or a GPU
-  buffer) and which primaries KWin accepts are still marked [verify] in the
-  brief. _Handling:_ the rendering prototypes come before the UI (step 3);
-  Kinoteka's Linux prototype already proved a colour-managed subsurface.
+- **The preview depends on how each compositor treats HDR surfaces.** The
+  platform paths are settled by the prototypes (D-4): Windows checked
+  against Chrome on 2026-12-18, Linux against mpv with HDR on on 2026-12-21.
+  On Linux, KWin 6.8 clamps an image that doesn't declare its peak, which
+  also breaks HDR in Chrome 157 there; other KWin versions weren't tried,
+  and the preview with HDR off on Linux isn't checked yet. _Handling:_ the
+  preview declares each image's peak (D-4.8); the owner's open checks come
+  before REQ-PREV.
 - **Bundling libvips and its codecs on Linux.** Building libvips, libjxl,
   libheif with aom and libultrahdr from pinned sources for the AppImage, the
   Flatpak and CI is the largest piece of new build work (D-1.2). _Handling:_

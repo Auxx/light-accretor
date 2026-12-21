@@ -217,8 +217,8 @@ is in the preview prototype reports.
 ## D-4: Preview
 
 The evidence is in the
-[Windows preview prototype report](../prototype/preview-windows-report.md);
-the Linux prototype adds its own decisions here.
+[Windows](../prototype/preview-windows-report.md) and
+[Linux](../prototype/preview-linux-report.md) preview prototype reports.
 
 - **D-4.1** **On Windows, each preview area is a child HWND with its own
   flip-model DXGI swapchain**, `R16G16B16A16_FLOAT` in scRGB
@@ -254,6 +254,27 @@ the Linux prototype adds its own decisions here.
   preview are `Popup.Window` (combo box popups included); the native
   surfaces are released in `onClosing`, before Qt destroys their parent
   window (Kinoteka, problem 5). (Windows prototype, 2026-12-18.)
+- **D-4.7** **On Linux, each preview area is a synchronised `wl_subsurface`**
+  of Qt's window with an empty input region, a `wp_viewport` for 1:1 pixels
+  at fractional scales, and `wl_shm` buffers in `Abgr16161616f`: the same
+  linear scRGB as on Windows, with no GPU context. D-4.2, D-4.5 and D-4.6
+  apply here too. (Linux prototype, 2026-12-21.)
+- **D-4.8** **Each image declares its own peak to the compositor.** The
+  surface is described by parameters: `ext_linear`, sRGB primaries, 0–80
+  nits with reference white 203, BT.2020 mastering primaries, and the
+  image's brightest value as mastering maximum and max CLL.
+  `create_windows_scrgb` isn't used: it can't declare a peak, and KWin 6.8
+  then clamps the image at SDR white. (Linux prototype, matches mpv by the
+  owner's eye, 2026-12-21.)
+- **D-4.9** **Display values on Linux:** the SDR white level (reference
+  luminance) and the peak (target maximum luminance) come from
+  `wp_color_management_surface_feedback_v1` of the top-level window's
+  surface, and `preferred_changed2` announces changes. They only set the
+  headroom: working 1.0 is always written as 203 nits, and KWin maps it to
+  the user's SDR white level. (Linux prototype, 2026-12-21.)
+- **D-4.10** **The preview is compared with mpv on Linux and with Chrome on
+  Windows.** Chrome 157 clamps HDR highlights at SDR white on KWin 6.8, and
+  Firefox 162 doesn't tag its window for HDR. (Owner decision, 2026-12-21.)
 
 ## Consequences for the architecture
 

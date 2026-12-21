@@ -88,8 +88,8 @@ branch.
 - **Plans:** the owner approves each plan before it starts.
 - **Core, parts 2a, 2b and 3:** the owner's browser check of the `check`
   page (MVP exit criterion 3).
-- **Preview prototypes:** the owner compares the preview with the browser
-  on an HDR and an SDR display, on each platform.
+- **Preview prototypes:** the owner compares the preview with Chrome on
+  Windows and with mpv on Linux (D-4.10), on an HDR and an SDR display.
 - **HDR PNG prototype:** the owner's browser check of the new samples, and
   a decision on any repair the Resolve repair doesn't cover.
 - **Main window and preview:** the owner checks the preview on both
