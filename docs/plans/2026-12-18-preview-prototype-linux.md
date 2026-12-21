@@ -1,6 +1,6 @@
 # Preview prototype, Linux
 
-> Status: **In progress** (tasks 4 of 4)
+> Status: **Done** (#20)
 > Roadmap: [MVP roadmap](2026-12-16-mvp-roadmap.md). Starts when the
 > [Windows preview prototype](2026-12-18-preview-prototype-windows.md) is
 > merged.
