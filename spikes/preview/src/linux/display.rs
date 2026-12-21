@@ -15,7 +15,8 @@
 //!
 //! # From the output's values to the preview's (L5) _(My call.)_
 //!
-//! The surfaces are tagged `create_windows_scrgb`: 1.0 = 80 nits, but "the
+//! The surfaces hold Windows scRGB, described with a reference white of 203
+//! nits (`super::surface`, L2): 1.0 = 80 nits, but "the
 //! reference white level of Windows-scRGB is unknown. If a reference white
 //! level must be assumed for compositor processing, it should be
 //! R=G=B=2.5375 corresponding to 203 cd/m²" (color-management-v1.xml). A

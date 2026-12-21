@@ -12,9 +12,14 @@
 //!
 //! - L1: the buffers are `wl_shm` in `Abgr16161616f` (half floats, R first in
 //!   memory), no GPU context. One buffer per image, destroyed on release.
-//! - L2: every surface is tagged with `create_windows_scrgb`, so the buffer
-//!   holds the same scRGB as on Windows: linear, sRGB primaries, 1.0 = 80
-//!   nits; the images are scaled by `crate::brightness` as on Windows.
+//! - L2: the buffer holds the same scRGB as on Windows: linear, sRGB
+//!   primaries, 1.0 = 80 nits; the images are scaled by `crate::brightness`
+//!   as on Windows. Each image has its own parametric description that says
+//!   so and declares **the image's peak**. `create_windows_scrgb` says the
+//!   same but can't declare a peak, and KWin (6.8) then takes the reference
+//!   white as the maximum and clamps everything above it: flat white
+//!   highlights (Task 4). `PREVIEW_TAG=windows-scrgb` uses it anyway (a
+//!   testing aid, to compare).
 //! - L6: the subsurface is synchronised: its buffer, viewport and position
 //!   apply with the parent's next commit, which we ask Qt for (a frame of the
 //!   Qt Quick window), so the image moves in the same frame as the layout.
@@ -53,18 +58,43 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::color_management::v1::client::wp_color_management_surface_v1::WpColorManagementSurfaceV1;
 use wayland_protocols::wp::color_management::v1::client::wp_color_manager_v1::{
-    self, Feature, RenderIntent, WpColorManagerV1,
+    self, Feature, Primaries, RenderIntent, TransferFunction, WpColorManagerV1,
 };
+use wayland_protocols::wp::color_management::v1::client::wp_image_description_creator_params_v1::WpImageDescriptionCreatorParamsV1;
 use wayland_protocols::wp::color_management::v1::client::wp_image_description_v1::{self, WpImageDescriptionV1};
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
 use super::display::{self, OutputValues, Watcher};
-use crate::brightness::{self, DisplayValues};
+use crate::brightness::{self, DisplayValues, SCRGB_WHITE_NITS};
 use crate::images::PreviewImage;
 
 /// Bytes per pixel of `Abgr16161616f`.
 const BYTES_PER_PIXEL: u32 = 8;
+
+/// The peak declared for an image, in nits of the surface's scale: the
+/// brightest channel of `scaled` (scRGB, RGBA), rounded up, at least the
+/// reference white and at most PQ's 10000.
+fn declared_peak_nits(scaled: &[f32]) -> u32 {
+    let brightest = scaled
+        .chunks_exact(4)
+        .flat_map(|p| &p[..3])
+        .fold(0.0f32, |m, &v| m.max(v));
+    // A hundredth of a nit is f32 noise, not a reason to round up.
+    let nits = (brightest as f64 * SCRGB_WHITE_NITS - 0.01).ceil();
+    nits.clamp(display::SCRGB_REFERENCE_NITS, 10_000.0) as u32
+}
+
+/// `set_primaries`' unit: CIE xy × 1,000,000. BT.2020, white D65.
+const BT2020: [i32; 8] = [708_000, 292_000, 170_000, 797_000, 131_000, 46_000, 312_700, 329_000];
+
+/// What a parametric description of our scRGB needs from the compositor.
+const NEEDED: [Feature; 4] = [
+    Feature::Parametric,
+    Feature::SetLuminances,
+    Feature::SetMasteringDisplayPrimaries,
+    Feature::ExtendedTargetVolume,
+];
 
 /// The parent: Qt's top-level window, and what the surfaces need from it.
 pub struct Parent {
@@ -107,8 +137,19 @@ struct Wl {
     viewporter: WpViewporter,
     shm: WlShm,
     manager: Option<WpColorManagerV1>,
-    /// L2: the description every surface is tagged with.
-    scrgb: Option<WpImageDescriptionV1>,
+    /// L2: whether images are tagged, and how.
+    tag: Tag,
+}
+
+/// How the images are tagged (L2).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tag {
+    /// scRGB, described by parameters, with the image's peak.
+    Parametric,
+    /// `create_windows_scrgb`, without a peak (a testing aid).
+    WindowsScrgb,
+    /// Not at all: the compositor can't take the description.
+    None,
 }
 
 /// The events of our queue.
@@ -118,8 +159,9 @@ pub struct State {
     pub(super) display: display::Collector,
     features: Vec<WEnum<Feature>>,
     manager_done: bool,
-    /// The scRGB description: `None` until KWin answers, then ready or why not.
-    scrgb: Option<Result<(), String>>,
+    /// The description last asked for: `None` until KWin answers, then ready
+    /// or why not.
+    described: Option<Result<(), String>>,
 }
 
 struct Surface {
@@ -128,6 +170,8 @@ struct Surface {
     subsurface: WlSubsurface,
     viewport: WpViewport,
     colour: Option<WpColorManagementSurfaceV1>,
+    /// The peak the surface's description declares, in nits.
+    declared: Option<u32>,
     /// The buffers the compositor hasn't released yet (the shown one too).
     buffers: Vec<(WlBuffer, Arc<AtomicBool>)>,
     /// The attached buffer's size: the shown image's size.
@@ -169,47 +213,29 @@ impl Surfaces {
         let mut state = State::default();
         queue.roundtrip(&mut state).context("roundtrip")?;
 
-        // L2: Windows scRGB, if KWin has it; otherwise untagged (L3 would
-        // take over: report it).
-        let mut scrgb = None;
-        if let Some(m) = &manager {
-            let offered = state
-                .features
-                .iter()
-                .any(|f| matches!(f, WEnum::Value(Feature::WindowsScrgb)));
-            log::info!(
-                "surface: wp_color_manager_v1 v{}, {} features{}, windows_scrgb {}",
-                m.version(),
-                state.features.len(),
-                if state.manager_done { "" } else { " (no done event yet)" },
-                if offered { "offered" } else { "NOT offered" }
-            );
-            if offered {
-                let d = m.create_windows_scrgb(&qh, ());
-                for _ in 0..10 {
-                    if state.scrgb.is_some() {
-                        break;
-                    }
-                    queue.roundtrip(&mut state).context("roundtrip")?;
-                }
-                match &state.scrgb {
-                    Some(Ok(())) => {
-                        log::info!("surface: image description windows_scrgb ready");
-                        scrgb = Some(d);
-                    }
-                    Some(Err(why)) => {
-                        log::error!(
-                            "surface: image description windows_scrgb failed: {why}; the images are not tagged"
-                        );
-                        d.destroy();
-                    }
-                    None => {
-                        log::error!("surface: image description windows_scrgb: no answer; the images are not tagged");
-                        d.destroy();
-                    }
-                }
+        // L2: what the compositor lets us say about the images.
+        let tag = match &manager {
+            None => Tag::None,
+            Some(m) => {
+                let has = |f: Feature| state.features.contains(&WEnum::Value(f));
+                let missing: Vec<Feature> = NEEDED.into_iter().filter(|f| !has(*f)).collect();
+                let tag = if std::env::var("PREVIEW_TAG").as_deref() == Ok("windows-scrgb") {
+                    Tag::WindowsScrgb
+                } else if missing.is_empty() {
+                    Tag::Parametric
+                } else {
+                    log::error!("surface: the compositor lacks {missing:?}: the images are not tagged");
+                    Tag::None
+                };
+                log::info!(
+                    "surface: wp_color_manager_v1 v{}, {} features{}, tag {tag:?}",
+                    m.version(),
+                    state.features.len(),
+                    if state.manager_done { "" } else { " (no done event yet)" },
+                );
+                tag
             }
-        }
+        };
         let wl = Wl {
             conn,
             qh,
@@ -219,7 +245,7 @@ impl Surfaces {
             viewporter,
             shm,
             manager,
-            scrgb,
+            tag,
         };
 
         // SAFETY: a live wl_surface proxy of Qt's, of interface wl_surface;
@@ -332,7 +358,7 @@ impl Surfaces {
             let Some(image) = s.image.clone() else {
                 continue;
             };
-            match s.present(&self.wl, &image, &self.display) {
+            match s.present(&self.wl, &mut self.queue, &mut self.state, &image, &self.display) {
                 Ok(()) => {
                     s.place(scale, frame, true);
                     s.surface.commit();
@@ -388,7 +414,7 @@ impl Surfaces {
                 s.buffer = (0, 0);
             }
             Some(image) => {
-                if let Err(e) = s.present(&self.wl, &image, &self.display) {
+                if let Err(e) = s.present(&self.wl, &mut self.queue, &mut self.state, &image, &self.display) {
                     log::error!("surface {}: {e:#}", s.name);
                     return;
                 }
@@ -408,9 +434,6 @@ impl Surfaces {
         }
         for s in self.areas.drain(..) {
             s.destroy();
-        }
-        if let Some(d) = self.wl.scrgb.take() {
-            d.destroy();
         }
         if let Some(m) = self.wl.manager.take() {
             m.destroy();
@@ -471,15 +494,12 @@ impl Surface {
             subsurface.set_desync();
         }
         let viewport = wl.viewporter.get_viewport(&surface, qh, ());
-        let colour = match (&wl.manager, &wl.scrgb) {
-            (Some(m), Some(d)) => {
-                let c = m.get_surface(&surface, qh, ());
-                c.set_image_description(d, RenderIntent::Perceptual);
-                Some(c)
-            }
+        let colour = match (&wl.manager, wl.tag) {
+            (Some(m), Tag::Parametric | Tag::WindowsScrgb) => Some(m.get_surface(&surface, qh, ())),
             _ => None,
         };
-        // Applies the input region and the tag; no buffer yet: hidden.
+        // Applies the input region; no buffer yet: hidden. The tag comes with
+        // each image.
         surface.commit();
         Surface {
             name,
@@ -487,6 +507,7 @@ impl Surface {
             subsurface,
             viewport,
             colour,
+            declared: None,
             buffers: Vec::new(),
             buffer: (0, 0),
             area: None,
@@ -497,7 +518,14 @@ impl Surface {
 
     /// Copies `image` into a new `wl_shm` buffer 1:1 and attaches it; the
     /// caller places and commits.
-    fn present(&mut self, wl: &Wl, image: &PreviewImage, display: &DisplayValues) -> Result<()> {
+    fn present(
+        &mut self,
+        wl: &Wl,
+        queue: &mut EventQueue<State>,
+        state: &mut State,
+        image: &PreviewImage,
+        display: &DisplayValues,
+    ) -> Result<()> {
         let (w, h) = (image.width, image.height);
         let n = w as usize * h as usize * 4;
         if image.pixels.len() < n || w == 0 || h == 0 {
@@ -515,6 +543,7 @@ impl Surface {
         for a in scaled.iter_mut().skip(3).step_by(4) {
             *a = 1.0;
         }
+        self.tag(wl, queue, state, declared_peak_nits(&scaled))?;
         let mut halves = vec![f16::ZERO; n];
         halves.convert_from_f32_slice(&scaled);
         let mut bytes = Vec::with_capacity(n * 2);
@@ -554,6 +583,52 @@ impl Surface {
         self.buffer = (w, h);
         self.buffers.push((buffer, released));
         Ok(())
+    }
+
+    /// Describes the surface's next image to the compositor (L2): scRGB whose
+    /// brightest value is `peak` nits. Applies with the image's commit.
+    fn tag(&mut self, wl: &Wl, queue: &mut EventQueue<State>, state: &mut State, peak: u32) -> Result<()> {
+        let (Some(manager), Some(colour)) = (&wl.manager, &self.colour) else {
+            return Ok(());
+        };
+        if self.declared == Some(peak) {
+            return Ok(());
+        }
+        state.described = None;
+        let description = if wl.tag == Tag::WindowsScrgb {
+            manager.create_windows_scrgb(&wl.qh, ())
+        } else {
+            let c = manager.create_parametric_creator(&wl.qh, ());
+            c.set_tf_named(TransferFunction::ExtLinear);
+            c.set_primaries_named(Primaries::Srgb);
+            // 1.0 = 80 nits; SDR white is 203 nits, as in Windows scRGB.
+            c.set_luminances(0, SCRGB_WHITE_NITS as u32, display::SCRGB_REFERENCE_NITS as u32);
+            // The colours and brightness the image may use beyond sRGB's.
+            let [rx, ry, gx, gy, bx, by, wx, wy] = BT2020;
+            c.set_mastering_display_primaries(rx, ry, gx, gy, bx, by, wx, wy);
+            c.set_mastering_luminance(0, peak);
+            c.set_max_cll(peak);
+            c.create(&wl.qh, ())
+        };
+        for _ in 0..10 {
+            if state.described.is_some() {
+                break;
+            }
+            queue.roundtrip(state).context("roundtrip")?;
+        }
+        let answer = state.described.take();
+        if let Some(Ok(())) = answer {
+            colour.set_image_description(&description, RenderIntent::Perceptual);
+            self.declared = Some(peak);
+            log::info!("surface {}: tagged {:?}, the image's peak {peak} nits", self.name, wl.tag);
+        }
+        // The surface keeps what it was given; the object can go.
+        description.destroy();
+        match answer {
+            Some(Ok(())) => Ok(()),
+            Some(Err(why)) => Err(anyhow!("the image description failed: {why}")),
+            None => Err(anyhow!("the image description: no answer")),
+        }
     }
 
     /// Places the surface (position and viewport, both applied on the next
@@ -720,9 +795,9 @@ impl Dispatch<WpImageDescriptionV1, ()> for State {
         match e {
             // Version 3 sends only `ready2`; `ready` is version 1's.
             wp_image_description_v1::Event::Ready { .. } | wp_image_description_v1::Event::Ready2 { .. } => {
-                st.scrgb = Some(Ok(()))
+                st.described = Some(Ok(()))
             }
-            wp_image_description_v1::Event::Failed { cause, msg } => st.scrgb = Some(Err(format!("{cause:?}: {msg}"))),
+            wp_image_description_v1::Event::Failed { cause, msg } => st.described = Some(Err(format!("{cause:?}: {msg}"))),
             _ => {}
         }
     }
@@ -752,6 +827,7 @@ delegate_noop!(State: WlShmPool);
 delegate_noop!(State: WpViewporter);
 delegate_noop!(State: WpViewport);
 delegate_noop!(State: WpColorManagementSurfaceV1);
+delegate_noop!(State: WpImageDescriptionCreatorParamsV1);
 // Formats (Task 1 found Abgr16161616f), and enter, leave and the preferred
 // scale of our surfaces: the scale is the parent's.
 delegate_noop!(State: ignore WlShm);
@@ -760,6 +836,28 @@ delegate_noop!(State: ignore WlSurface);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // KWin clamps a surface at its declared maximum, and at the reference
+    // white if none is declared: the peak must cover the image's highlights.
+    #[test]
+    fn the_declared_peak_covers_an_hdr_images_highlights() {
+        // 754 nits (S3's brightest pixel) in the green channel.
+        let px = [0.5, 754.3 / 80.0, 0.1, 1.0, 1.0, 1.0, 1.0, 1.0];
+        assert_eq!(declared_peak_nits(&px), 755);
+    }
+
+    #[test]
+    fn an_sdr_images_declared_peak_is_the_reference_white() {
+        assert_eq!(declared_peak_nits(&[2.5375, 2.5375, 2.5375, 1.0]), 203);
+        assert_eq!(declared_peak_nits(&[0.0, -0.2, 0.1, 1.0]), 203);
+    }
+
+    #[test]
+    fn the_declared_peak_ignores_alpha_and_values_that_make_no_sense() {
+        assert_eq!(declared_peak_nits(&[1.0, 1.0, 1.0, 50.0]), 203);
+        assert_eq!(declared_peak_nits(&[f32::NAN, 1.0, 1.0, 1.0]), 203);
+        assert_eq!(declared_peak_nits(&[1.0e6, 1.0, 1.0, 1.0]), 10_000);
+    }
 
     #[test]
     fn at_scale_2_an_even_image_is_1_to_1_and_centred() {
