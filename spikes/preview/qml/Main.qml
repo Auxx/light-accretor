@@ -154,18 +154,31 @@ ApplicationWindow {
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton
-                onClicked: mouse => areaMenu.popup()
+                onClicked: mouse => {
+                    menuAnchor.x = mouse.x
+                    menuAnchor.y = mouse.y
+                    areaMenu.popup(menuAnchor, 0, 0)
+                }
             }
-            Menu {
-                id: areaMenu
-                objectName: "areaMenu" + area.index
-                popupType: Popup.Window
-                enter: null
-                exit: null
-                MenuItem { text: qsTr("Fit (dummy)") }
-                MenuItem { text: qsTr("Actual size (dummy)") }
-                MenuSeparator {}
-                MenuItem { text: qsTr("Copy (dummy)") }
+            // The menu's parent, moved to the click. On Wayland Qt ignores the
+            // position given to a Popup.Window menu and opens it at the
+            // bottom left of its parent item: with the whole area as the
+            // parent, under the window (Linux Task 4).
+            Item {
+                id: menuAnchor
+                width: 1
+                height: 1
+                Menu {
+                    id: areaMenu
+                    objectName: "areaMenu" + area.index
+                    popupType: Popup.Window
+                    enter: null
+                    exit: null
+                    MenuItem { text: qsTr("Fit (dummy)") }
+                    MenuItem { text: qsTr("Actual size (dummy)") }
+                    MenuSeparator {}
+                    MenuItem { text: qsTr("Copy (dummy)") }
+                }
             }
 
             Rectangle {

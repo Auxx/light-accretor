@@ -90,11 +90,13 @@ bool preview_open_popup(QQuickItem* item, const QString& name)
         popup = item->window()->findChild<QObject*>(name);
     if (!popup)
         return false;
-    // In the middle of its parent item: over the image.
-    // In the middle of its parent item, over the image: Menu.popup(parent, x, y).
-    if (auto* parent = popup->property("parent").value<QQuickItem*>()) {
-        if (QMetaObject::invokeMethod(popup, "popup", Q_ARG(QQuickItem*, parent), Q_ARG(qreal, parent->width() / 2),
-                                      Q_ARG(qreal, parent->height() / 2), Q_ARG(QQuickItem*, nullptr)))
+    // As a right-click in the middle of the area does: the menu's parent, the
+    // anchor item, moves there, then Menu.popup(parent, 0, 0).
+    auto* anchor = popup->property("parent").value<QQuickItem*>();
+    if (anchor && anchor->parentItem()) {
+        anchor->setPosition({anchor->parentItem()->width() / 2, anchor->parentItem()->height() / 2});
+        if (QMetaObject::invokeMethod(popup, "popup", Q_ARG(QQuickItem*, anchor), Q_ARG(qreal, 0), Q_ARG(qreal, 0),
+                                      Q_ARG(QQuickItem*, nullptr)))
             return true;
     }
     return QMetaObject::invokeMethod(popup, "open");
