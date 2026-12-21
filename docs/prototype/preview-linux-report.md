@@ -1,6 +1,6 @@
 # Preview Prototype Report, Linux
 
-> Status: **Draft** (2026-12-21): some of the owner's checks are still open
+> Status: **Draft** (2026-12-21): two of the owner's checks are still open
 > ([Task 4](#task-4-the-owners-checks-and-the-measurements)). Plan:
 > [`2026-12-18-preview-prototype-linux.md`](../plans/2026-12-18-preview-prototype-linux.md).
 
@@ -76,20 +76,21 @@ fix described under L2.
   `target-colorspace-hint=yes`.
 - mpv is not known to apply gain maps, so S5 is compared with S3, the same
   photo.
+- mpv can't be the reference for S12 ([below](#s12-and-mpv)): S12's ProPhoto
+  RGB file is compared with S6, its DaVinci Wide Gamut file with S4.
 
 ### L6 Resizing?
 
 **Synchronised mode works in the scripted resize:** the subsurface's
 position and size are committed before the parent's commit in every step.
 The old image is stretched during the resize and fitted again about 150 ms
-after the last step. A resize by hand hasn't been checked for lag or
-tearing.
+after the last step. Resizing by hand works correctly too (the owner).
 
 ### L7 SDR display (HDR off)?
 
-**Open.** KWin's target is then sRGB at 200 nits. From its source, an image
-whose declared peak is above that is tone-mapped by KWin. How Display P3 and
-BT.2020 source images look (S6, S11, S12) hasn't been checked.
+**Correct, with no extra work** (the owner). KWin's target is then sRGB at
+200 nits. From its source, an image whose declared peak is above that is
+tone-mapped by KWin.
 
 ### L8 Gain map JPEGs?
 
@@ -103,8 +104,13 @@ it changes. S8 and its result have weight 1.000 at 6.9×.
   **window's** device pixel ratio: `Screen.devicePixelRatio` gives 2.
 - **Shutting down:** `onClosing` destroys our objects before Qt destroys
   its window. The program exits with 0.
-- **Popups:** the menu is an `xdg_popup`, created without error. That it
-  opens above the image by hand hasn't been confirmed.
+- **Popups:** the menu is an `xdg_popup`. On Wayland, Qt 6.12 ignores the
+  position given to a `Popup.Window` menu and anchors it to the bottom left
+  of its **parent item** (`QQuickPopupWindow::parentControlGeometry`,
+  `QWaylandXdgSurface::createPositioner`). With the whole area as the
+  parent, the owner's right-click opened it under the window. The parent is
+  now a 1×1 item moved to the click; in a scripted run KWin places the menu
+  there.
 - Not handled: Qt recreating the window's `wl_surface` (hide, then show).
 
 ### L10 Cost?
@@ -170,18 +176,40 @@ preview and in Chrome alike, while mpv was right on the same display.
 - **Fix.** The description under L2, for example 783 nits for S3 and 1246
   for S8. `PREVIEW_TAG=windows-scrgb` brings the old one back, to compare.
 
+### S12 and mpv
+
+The owner saw other colours for both S12 files in mpv than in the preview.
+**The preview is right.** The files are S6 converted to ProPhoto RGB and S4
+converted to DaVinci Wide Gamut, so they should look the same as S6 and S4.
+
+- mpv's decoder (FFmpeg's libjxl) reports "Falling back on wide gamut
+  output" for both and "Unsupported gamma transfer: 0.555556" for ProPhoto
+  RGB. It leaves the pixel values as they are and labels them BT.2020, with
+  the sRGB transfer function instead of gamma 1.8 for ProPhoto RGB.
+- Computed from the pixels without the core (every 37th pixel, in linear
+  BT.2020, SDR white = 1; saturation is (max − min) / max):
+
+| | Mean luminance | Mean saturation |
+| --- | --- | --- |
+| S6 | 0.1695 | 0.236 |
+| S12 ProPhoto RGB, as its profile says | 0.1695 | 0.236 |
+| S12 ProPhoto RGB, as mpv reads it | 0.1314 | 0.214 |
+| S4 | 0.3442 | 0.242 |
+| S12 DaVinci Wide Gamut, as its profile says | 0.3442 | 0.242 |
+| S12 DaVinci Wide Gamut, as mpv reads it | 0.3379 | 0.192 |
+
 ### What was checked
 
 | Check | Result |
 | --- | --- |
-| HDR on, against mpv | Matches (the owner). The log shows S1, S2, S3, S7, S8 and S10 opened after the fix |
+| HDR on, against mpv: S1–S8, S11, S13 | Correct (the owner) |
+| S12, both files | They look like the other images, as they should; mpv is wrong ([above](#s12-and-mpv)) |
 | Moving between the displays | The log shows the new values and a 1:1 refit; the owner reported no problem |
-| Two SDR brightness settings | The events arrive (log, before the fix). **Open:** does SDR white match the desktop's? |
-| HDR off: S6, S11, S12 and an HDR sample | **Open** |
-| Resizing by hand | **Open** (scripted: correct order, right refit) |
-| The menu above the image | **Open** |
-| 100 % scaling | **Open** (149 % and 150 %: 1:1 in the log) |
-| S4, S5, S6, S11–S13 with HDR on | **Open:** not in the log after the fix |
+| SDR brightness settings | SDR white is correct (the owner; the log shows 50 to 370 nits) |
+| HDR off | Correct (the owner) |
+| Resizing by hand | Correct (the owner) |
+| The menu above the image | Failed, then fixed (L9). **Open:** the owner's right-click after the fix |
+| 100 % scaling | **Open** (149 % and 150 %: 1:1 in the log; at 100 % only a unit test) |
 
 The CLI's `check` ran on this machine too: 275 results, 0 failed.
 

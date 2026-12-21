@@ -102,7 +102,7 @@ problems in [libvips-issues.md](prototype/libvips-issues.md).
 ### Linux (Wayland, KDE Plasma)
 
 Settled by the [Linux preview prototype](prototype/preview-linux-report.md)
-(D-4), except how it looks with HDR off:
+(D-4):
 
 - The image preview is a **`wl_subsurface` under the Qt window**, in
   **synchronised mode** so that it resizes with the parent.

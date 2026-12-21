@@ -304,8 +304,12 @@ started by the owner's approval of this plan. It settles the Linux
   135 ms and its 1600 px result's 71 ms; S5's 19 and 13 ms.
 - **Written:** the report (draft), D-4.7 to D-4.10, the brief's §3 Linux,
   the MVP's criterion 4, status and risk, the roadmap's gate.
-- **Still open, with the owner** (the report's table "What was checked"):
-  HDR off (S6, S11, S12 and an HDR sample), SDR white against the desktop's
-  at two SDR brightness settings, a resize by hand, the menu above the
-  image, 100 % scaling, and S4, S5, S6, S11–S13 with HDR on. Task 4 is done,
-  and the report final, once they are.
+- **The owner's second round:** correct with HDR on, with HDR off, at
+  several SDR brightness settings, and when resizing by hand. S12 looks
+  different in mpv because mpv reads custom primaries as BT.2020; the
+  preview is right (the numbers are in the report).
+- **The right-click menu opened under the window:** Qt anchors it to its
+  parent item on Wayland. Fixed in `qml/Main.qml` with a 1×1 parent at the
+  click; `PREVIEW_MENU_TEST` shows KWin placing it there.
+- **Still open, with the owner:** a right-click after the fix, and 100 %
+  scaling. Task 4 is done, and the report final, once they are.

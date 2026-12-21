@@ -253,7 +253,10 @@ The evidence is in the
 - **D-4.6** **Around the surface:** popups and menus that may overlap the
   preview are `Popup.Window` (combo box popups included); the native
   surfaces are released in `onClosing`, before Qt destroys their parent
-  window (Kinoteka, problem 5). (Windows prototype, 2026-12-18.)
+  window (Kinoteka, problem 5). (Windows prototype, 2026-12-18.) A context
+  menu's parent is a 1×1 item moved to the click: on Wayland Qt opens a
+  `Popup.Window` menu at the bottom left of its parent item, whatever
+  position it is given. (Linux prototype, 2026-12-21.)
 - **D-4.7** **On Linux, each preview area is a synchronised `wl_subsurface`**
   of Qt's window with an empty input region, a `wp_viewport` for 1:1 pixels
   at fractional scales, and `wl_shm` buffers in `Abgr16161616f`: the same
@@ -274,7 +277,9 @@ The evidence is in the
   the user's SDR white level. (Linux prototype, 2026-12-21.)
 - **D-4.10** **The preview is compared with mpv on Linux and with Chrome on
   Windows.** Chrome 157 clamps HDR highlights at SDR white on KWin 6.8, and
-  Firefox 162 doesn't tag its window for HDR. (Owner decision, 2026-12-21.)
+  Firefox 162 doesn't tag its window for HDR. Images with custom primaries
+  (S12) are compared with the samples they were made from: mpv reads them
+  as BT.2020. (Owner decision, 2026-12-21; S12 is _my call_.)
 
 ## Consequences for the architecture
 
